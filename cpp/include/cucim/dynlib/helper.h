@@ -1,105 +1,58 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Copyright (c) 2019-2020, NVIDIA CORPORATION. All rights reserved.
-//
-// NVIDIA CORPORATION and its licensors retain all intellectual property
-// and proprietary rights in and to this software, related documentation
-// and any modifications thereto.  Any use, reproduction, disclosure or
-// distribution of this software and related documentation without an express
-// license agreement from NVIDIA CORPORATION is strictly prohibited.
-//
 #pragma once
 
-#include "../macros/defines.h"
+#include <dlfcn.h>
 
+#include <initializer_list>
 #include <string>
-#include <vector>
 
-#if CUCIM_PLATFORM_LINUX
-#    include <dlfcn.h>
-#else
-#    error "This platform is not supported!"
-#endif
-
-namespace cucim
-{
-namespace dynlib
+/**
+ * Loading shared libraries at run time.
+ */
+namespace cucim::dynlib
 {
 
-#if CUCIM_PLATFORM_LINUX
 using LibraryHandle = void*;
-#else
-#    error "This platform is not supported!"
-#endif
 
-template <typename T>
-T get_library_symbol(LibraryHandle libHandle, const char* name)
+/// Open *name* with the dlopen() *flags*. Returns nullptr on failure.
+inline LibraryHandle load_library(const char* name, int flags = RTLD_LAZY)
 {
-#if CUCIM_PLATFORM_LINUX
-    return reinterpret_cast<T>(::dlsym(libHandle, name));
-#else
-#    error "This platform is not supported!"
-#endif
+    return dlopen(name, flags);
 }
 
-inline LibraryHandle load_library(const char* library_name, int mode = -1)
+/// Open the first library of *names* that loads. Returns nullptr if none does.
+inline LibraryHandle load_library(std::initializer_list<const char*> names, int flags = RTLD_LAZY)
 {
-#if CUCIM_PLATFORM_LINUX
-    if (mode == -1)
-    {
-        return dlopen(library_name, RTLD_LAZY);
-    }
-    else
-    {
-        return dlopen(library_name, mode);
-    }
-#else
-#    error "This platform is not supported!"
-#endif
-}
-
-inline LibraryHandle load_library(const std::vector<const char*>& names,
-                                  int mode = -1)
-{
-#if CUCIM_PLATFORM_LINUX
-    LibraryHandle handle_ = nullptr;
     for (const char* name : names)
     {
-        handle_= load_library(name, mode);
-        if (handle_ != nullptr)
+        if (LibraryHandle handle = load_library(name, flags))
         {
-            return handle_;
+            return handle;
         }
     }
     return nullptr;
-#else
-#    error "This platform is not supported!"
-#endif
 }
 
+/// Look up *name* as the function pointer type T. Returns nullptr if the library does not have it.
+template <typename T>
+T get_library_symbol(LibraryHandle handle, const char* name)
+{
+    return reinterpret_cast<T>(dlsym(handle, name));
+}
+
+inline void unload_library(LibraryHandle handle)
+{
+    dlclose(handle);
+}
+
+/// The message of the last failed call on this thread; empty if there was none. Reading it clears it.
 inline std::string get_last_load_library_error()
 {
-#if CUCIM_PLATFORM_LINUX
-    return dlerror();
-#else
-#    error "This platform is not supported!"
-#endif
+    const char* message = dlerror();
+    return message ? message : "";
 }
 
-inline void unload_library(LibraryHandle library_handle)
-{
-    if (library_handle)
-    {
-#if CUCIM_PLATFORM_LINUX
-        ::dlclose(library_handle);
-#else
-#    error "This platform is not supported!"
-#endif
-    }
-}
-
-} // namespace dynlib
-} // namespace cucim
+} // namespace cucim::dynlib
