@@ -83,7 +83,11 @@ def _spline_reference(image, order, *, output, mode, axis=None):
 
 
 @pytest.fixture
-def fp64_ratio_query():
+def fp64_ratio_query(monkeypatch):
+    # CuPy does not define this constant in its ROCm build.
+    name = "cudaDevAttrSingleToDoublePrecisionPerfRatio"
+    if not hasattr(cp.cuda.runtime, name):
+        monkeypatch.setattr(cp.cuda.runtime, name, 87, raising=False)
     query = interpolation._spline_prefilter_core._get_fp32_to_fp64_ratio
     query.cache_clear()
     yield query

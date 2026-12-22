@@ -335,7 +335,18 @@ def _reference_eigvals_computation(S_elems):
     """Legacy eigenvalue implementation based on cp.linalg.eigvalsh."""
     matrices = _symmetric_image(S_elems)
     # eigvalsh returns eigenvalues in increasing order. We want decreasing
-    eigs = cp.linalg.eigvalsh(matrices)[..., ::-1]
+    if cp.cuda.runtime.is_hip:
+        # rocSOLVER's workspace for one batch of 512 * 1024 matrices is too
+        # large, so solve in smaller batches.
+        flat = matrices.reshape((-1,) + matrices.shape[-2:])
+        eigs = cp.concatenate(
+            [
+                cp.linalg.eigvalsh(flat[start : start + 32768])
+                for start in range(0, flat.shape[0], 32768)
+            ]
+        ).reshape(matrices.shape[:-1])[..., ::-1]
+    else:
+        eigs = cp.linalg.eigvalsh(matrices)[..., ::-1]
     leading_axes = tuple(range(eigs.ndim - 1))
     eigs = cp.transpose(eigs, (eigs.ndim - 1,) + leading_axes)
     return eigs

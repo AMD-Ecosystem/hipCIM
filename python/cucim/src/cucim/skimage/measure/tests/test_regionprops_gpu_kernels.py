@@ -65,12 +65,16 @@ from cucim.skimage.measure._regionprops_gpu_moments_kernels import (
     moment_deps,
 )
 
+# The random stream differs between CUDA and HIP. On HIP, seed 5 produces a 3D
+# blob that is one voxel thick, and scikit-image cannot compute its convex hull.
+LABELS_SEED = 8 if cp.cuda.runtime.is_hip else 5
+
 
 def get_labels_nd(
     shape,
     blob_size_fraction=0.05,
     volume_fraction=0.25,
-    rng=5,
+    rng=LABELS_SEED,
     insert_holes=False,
     dilate_blobs=False,
 ):

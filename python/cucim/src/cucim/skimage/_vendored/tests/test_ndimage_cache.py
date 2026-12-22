@@ -63,11 +63,18 @@ def delay_kernel():
     delay = cp.RawKernel(
         r"""
         extern "C" __global__ void delay(unsigned long long ns) {
+#ifdef __HIP__
+            // The constant-rate clock counts at 100 MHz (10 ns per tick).
+            unsigned long long start = wall_clock64();
+            while ((wall_clock64() - start) * 10 < ns) {
+            }
+#else
             unsigned long long start, now;
             asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(start));
             do {
                 asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(now));
             } while (now - start < ns);
+#endif
         }
         """,
         "delay",

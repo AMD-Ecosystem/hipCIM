@@ -327,7 +327,9 @@ def test_pyramids_sigma_sequence_with_channel_axis(func, channel_axis):
         expected = cp.stack(
             [channel[layer] for channel in channels], axis=channel_axis
         )
-        cp.testing.assert_allclose(result, expected, rtol=1e-6, atol=1e-7)
+        # One float32 rounding step at 1.0 is 1.2e-7.
+        atol = 2e-7 if cp.cuda.runtime.is_hip else 1e-7
+        cp.testing.assert_allclose(result, expected, rtol=1e-6, atol=atol)
 
 
 @pytest.mark.parametrize(
