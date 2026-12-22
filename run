@@ -285,10 +285,11 @@ build_local_libcucim_() {
         -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE \
         -DCMAKE_PREFIX_PATH="${prefix}" \
         -DCMAKE_BUILD_TYPE="${build_type_str}" \
+        -DCUCIM_ENABLE_HIP="${CUCIM_ENABLE_HIP:-OFF}" \
         -DCUCIM_INSTALL_BENCHMARKS="${CUCIM_INSTALL_BENCHMARKS:-ON}" \
         -DCMAKE_INSTALL_PREFIX="${source_folder}/install"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim -- -j "$(nproc)"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "$(nproc)"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim -- -j "${MAX_JOBS:-$(nproc)}"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "${MAX_JOBS:-$(nproc)}"
 
     popd
 }
@@ -306,12 +307,13 @@ build_local_cuslide_() {
     ${CMAKE_CMD} -S "${source_folder}" -B "${build_folder}" -G "Unix Makefiles" \
         -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE \
         -DCMAKE_BUILD_TYPE="${build_type_str}" \
+        -DCUCIM_ENABLE_HIP="${CUCIM_ENABLE_HIP:-OFF}" \
         -DCMAKE_PREFIX_PATH="${prefix}" \
         -DCUCIM_INSTALL_TESTS="${CUCIM_INSTALL_TESTS:-ON}" \
         -DCUCIM_INSTALL_BENCHMARKS="${CUCIM_INSTALL_BENCHMARKS:-ON}" \
         -DCMAKE_INSTALL_PREFIX="${source_folder}/install"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim.kit.cuslide -- -j "$(nproc)"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "$(nproc)"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim.kit.cuslide -- -j "${MAX_JOBS:-$(nproc)}"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "${MAX_JOBS:-$(nproc)}"
 
     popd
 }
@@ -329,12 +331,13 @@ build_local_cuslide2_() {
     ${CMAKE_CMD} -S "${source_folder}" -B "${build_folder}" -G "Unix Makefiles" \
         -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE \
         -DCMAKE_BUILD_TYPE="${build_type_str}" \
+        -DCUCIM_ENABLE_HIP="${CUCIM_ENABLE_HIP:-OFF}" \
         -DCMAKE_PREFIX_PATH="${prefix}" \
         -DCUCIM_INSTALL_TESTS="${CUCIM_INSTALL_TESTS:-ON}" \
         -DCUCIM_INSTALL_BENCHMARKS="${CUCIM_INSTALL_BENCHMARKS:-ON}" \
         -DCMAKE_INSTALL_PREFIX="${source_folder}/install"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim.kit.cuslide2 -- -j "$(nproc)"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "$(nproc)"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim.kit.cuslide2 -- -j "${MAX_JOBS:-$(nproc)}"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "${MAX_JOBS:-$(nproc)}"
 
     popd
 }
@@ -352,12 +355,13 @@ build_local_cumed_() {
     ${CMAKE_CMD} -S "${source_folder}" -B "${build_folder}" -G "Unix Makefiles" \
         -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE \
         -DCMAKE_BUILD_TYPE="${build_type_str}" \
+        -DCUCIM_ENABLE_HIP="${CUCIM_ENABLE_HIP:-OFF}" \
         -DCMAKE_PREFIX_PATH="${prefix}" \
         -DCUCIM_INSTALL_TESTS="${CUCIM_INSTALL_TESTS:-ON}" \
         -DCUCIM_INSTALL_BENCHMARKS="${CUCIM_INSTALL_BENCHMARKS:-ON}" \
         -DCMAKE_INSTALL_PREFIX="${source_folder}/install"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim.kit.cumed -- -j "$(nproc)"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "$(nproc)"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim.kit.cumed -- -j "${MAX_JOBS:-$(nproc)}"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "${MAX_JOBS:-$(nproc)}"
 
     popd
 }
@@ -375,11 +379,12 @@ build_local_cucim_() {
     ${CMAKE_CMD} -S "${source_folder}" -B "${build_folder}" -G "Unix Makefiles" \
         -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE \
         -DCMAKE_BUILD_TYPE="${build_type_str}" \
+        -DCUCIM_ENABLE_HIP="${CUCIM_ENABLE_HIP:-OFF}" \
         -DCMAKE_PREFIX_PATH="${prefix}" \
         -DCMAKE_INSTALL_PREFIX="${source_folder}/install" \
         -DPython_EXECUTABLE="$(which python3)"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim -- -j "$(nproc)"
-    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "$(nproc)"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target cucim -- -j "${MAX_JOBS:-$(nproc)}"
+    ${CMAKE_CMD} --build "${build_folder}" --config "${build_type_str}" --target install -- -j "${MAX_JOBS:-$(nproc)}"
 
     popd
 }
@@ -392,6 +397,10 @@ Compile binaries locally
 Arguments:
   $1 - subcommand [all|clean_cache|clean|libcucim|cuslide|cumed|cucim] (default: all)
   $2 - build type [debug|release|rel-debug] (default: debug)
+
+Environment:
+  CUCIM_ENABLE_HIP - ON to build for AMD GPUs (default: OFF)
+  MAX_JOBS         - number of parallel compile jobs (default: all cores)
 '
 }
 build_local() {
@@ -440,7 +449,9 @@ build_local() {
         build_local_cuslide_ "${TOP}"/cpp/plugins/cucim.kit.cuslide "${build_type}" ${build_type_str} "${prefix}"
     fi
 
-     if [ "$subcommand" = "all" ] || [ "$subcommand" = "cuslide2" ]; then
+    if [ "$subcommand" = "all" ] && [ "${CUCIM_ENABLE_HIP:-OFF}" = "ON" ]; then
+        echo "Skipping cuslide2: it needs nvImageCodec and has no HIP build yet."
+    elif [ "$subcommand" = "all" ] || [ "$subcommand" = "cuslide2" ]; then
         build_local_cuslide2_ "${TOP}"/cpp/plugins/cucim.kit.cuslide2 "${build_type}" ${build_type_str} "${prefix}"
     fi
 

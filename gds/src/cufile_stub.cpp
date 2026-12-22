@@ -7,7 +7,16 @@
 #include "cucim/dynlib/helper.h"
 #include "cucim/util/platform.h"
 
-#define IMPORT_FUNCTION(handle, name) impl_##name = cucim::dynlib::get_library_symbol<t_##name>(handle, #name);
+#if CUCIM_ENABLE_HIP
+// hipFile's functions have the same signatures and names that start with hipFile instead of cuFile.
+#    define CUFILE_LIBRARY "libhipfile.so.0"
+#    define CUFILE_SYMBOL(name) (std::string("hipFile") + (#name + sizeof("cuFile") - 1)).c_str()
+#else
+#    define CUFILE_LIBRARY "libcufile.so.0"
+#    define CUFILE_SYMBOL(name) #name
+#endif
+#define IMPORT_FUNCTION(handle, name)                                                                                  \
+    impl_##name = cucim::dynlib::get_library_symbol<t_##name>(handle, CUFILE_SYMBOL(name));
 
 typedef CUfileError_t (*t_cuFileHandleRegister)(CUfileHandle_t* fh, CUfileDescr_t* descr);
 typedef void (*t_cuFileHandleDeregister)(CUfileHandle_t fh);
@@ -37,6 +46,9 @@ static t_cuFileDriverSetPollMode impl_cuFileDriverSetPollMode = nullptr;
 static t_cuFileDriverSetMaxDirectIOSize impl_cuFileDriverSetMaxDirectIOSize = nullptr;
 static t_cuFileDriverSetMaxCacheSize impl_cuFileDriverSetMaxCacheSize = nullptr;
 static t_cuFileDriverSetMaxPinnedMemSize impl_cuFileDriverSetMaxPinnedMemSize = nullptr;
+#if CUCIM_ENABLE_HIP
+static decltype(&hipFileGetOpErrorString) impl_cufileop_status_error = nullptr;
+#endif
 
 
 void CuFileStub::load()
@@ -52,7 +64,7 @@ void CuFileStub::load()
             // cause a segmentation fault if the library is dynamically loaded/unloaded. (See #158)
             handle_ = cucim::dynlib::load_library(
                 {
-                    "libcufile.so.0",
+                    CUFILE_LIBRARY,
                 },
                 RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE);
             if (handle_ == nullptr)
@@ -73,6 +85,10 @@ void CuFileStub::load()
             IMPORT_FUNCTION(handle_, cuFileDriverSetMaxDirectIOSize);
             IMPORT_FUNCTION(handle_, cuFileDriverSetMaxCacheSize);
             IMPORT_FUNCTION(handle_, cuFileDriverSetMaxPinnedMemSize);
+#if CUCIM_ENABLE_HIP
+            impl_cufileop_status_error =
+                cucim::dynlib::get_library_symbol<decltype(impl_cufileop_status_error)>(handle_, "hipFileGetOpErrorString");
+#endif
         }
 #endif
 }
@@ -102,6 +118,9 @@ void CuFileStub::unload()
             impl_cuFileDriverSetMaxDirectIOSize = nullptr;
             impl_cuFileDriverSetMaxCacheSize = nullptr;
             impl_cuFileDriverSetMaxPinnedMemSize = nullptr;
+#if CUCIM_ENABLE_HIP
+            impl_cufileop_status_error = nullptr;
+#endif
         }
 #endif
 }
@@ -112,6 +131,13 @@ CuFileStub::~CuFileStub()
     // calling cuFileDriverClose() in CuFileDriverInitializer::~CuFileDriverInitializer()
     //        unload();
 }
+
+#if CUCIM_ENABLE_HIP
+const char* cufileop_status_error(CUfileOpError status)
+{
+    return impl_cufileop_status_error ? impl_cufileop_status_error(status) : "hipFile is not loaded";
+}
+#endif
 
 #if __cplusplus
 extern "C"

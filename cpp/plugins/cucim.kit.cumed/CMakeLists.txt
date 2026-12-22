@@ -59,7 +59,14 @@ if (NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
 endif()
 
 # Find CUDAToolkit
-find_package(CUDAToolkit REQUIRED)
+option(CUCIM_ENABLE_HIP "Build for AMD GPUs with HIP instead of CUDA" OFF)
+if (CUCIM_ENABLE_HIP)
+    find_package(hip REQUIRED CONFIG)
+    set(CUCIM_GPU_RUNTIME hip::host)
+else()
+    find_package(CUDAToolkit REQUIRED)
+    set(CUCIM_GPU_RUNTIME CUDA::cudart_static)
+endif()
 # For Threads::Threads
 find_package(Threads REQUIRED)
 
@@ -76,6 +83,10 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN YES)
 # Set RPATH
 if (NOT APPLE)
     set(CMAKE_INSTALL_RPATH $ORIGIN)
+    if (CUCIM_ENABLE_HIP)
+        # The ROCm libraries in the ROCm wheels, seen from cucim/clara in site-packages
+        list(APPEND CMAKE_INSTALL_RPATH $ORIGIN/../../_rocm_sdk_core/lib)
+    endif()
 endif()
 
 # Set Installation setup
@@ -149,7 +160,7 @@ target_compile_options(${CUCIM_PLUGIN_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-W
 # Link libraries
 target_link_libraries(${CUCIM_PLUGIN_NAME}
         PRIVATE
-            CUDA::cudart_static
+            ${CUCIM_GPU_RUNTIME}
             cucim::cucim
         )
 

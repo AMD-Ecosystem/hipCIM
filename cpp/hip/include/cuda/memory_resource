@@ -1,0 +1,193 @@
+// -*- C++ -*-
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The part of CCCL 3.7's cuda::mr that cuCIM uses. The libhipcxx in ROCm
+ * follows CCCL 3.0, which has no any_resource, stream or memory pool types.
+ * Do not combine this with libhipcxx's own <cuda/...> headers.
+ */
+#pragma once
+
+#include <cuda/stream>
+
+#include <concepts>
+#include <cstddef>
+#include <memory>
+#include <type_traits>
+#include <typeinfo>
+#include <utility>
+
+namespace cuda
+{
+
+/// Whether get_property(resource, Property{}) is defined for the type.
+template <class Resource, class Property>
+concept has_property =
+    requires(const Resource& resource, Property property) { get_property(resource, property); };
+
+namespace mr
+{
+
+struct device_accessible
+{
+};
+
+/// Alignment that cudaMalloc guarantees.
+inline constexpr std::size_t default_cuda_malloc_alignment = 256;
+
+template <class Resource>
+concept synchronous_resource =
+    std::equality_comparable<Resource> && requires(Resource& resource, void* ptr, std::size_t n) {
+        { resource.allocate_sync(n, n) } -> std::same_as<void*>;
+        resource.deallocate_sync(ptr, n, n);
+    };
+
+template <class Resource>
+concept resource =
+    synchronous_resource<Resource> && requires(Resource& res, stream_ref stream, void* ptr, std::size_t n) {
+        { res.allocate(stream, n, n) } -> std::same_as<void*>;
+        res.deallocate(stream, ptr, n, n);
+    };
+
+template <class... Properties>
+class any_resource;
+
+namespace detail
+{
+
+struct operations
+{
+    const std::type_info* type;
+    void* (*allocate_sync)(void*, std::size_t, std::size_t);
+    void (*deallocate_sync)(void*, void*, std::size_t, std::size_t);
+    void* (*allocate)(void*, stream_ref, std::size_t, std::size_t);
+    void (*deallocate)(void*, stream_ref, void*, std::size_t, std::size_t);
+    bool (*equal)(const void*, const void*);
+};
+
+template <class Resource>
+inline constexpr operations operations_for = {
+    &typeid(Resource),
+    [](void* self, std::size_t bytes, std::size_t alignment)
+    { return static_cast<Resource*>(self)->allocate_sync(bytes, alignment); },
+    [](void* self, void* ptr, std::size_t bytes, std::size_t alignment)
+    { static_cast<Resource*>(self)->deallocate_sync(ptr, bytes, alignment); },
+    [](void* self, stream_ref stream, std::size_t bytes, std::size_t alignment)
+    { return static_cast<Resource*>(self)->allocate(stream, bytes, alignment); },
+    [](void* self, stream_ref stream, void* ptr, std::size_t bytes, std::size_t alignment)
+    { static_cast<Resource*>(self)->deallocate(stream, ptr, bytes, alignment); },
+    [](const void* a, const void* b) { return *static_cast<const Resource*>(a) == *static_cast<const Resource*>(b); },
+};
+
+template <class T>
+inline constexpr bool is_type_erased = false;
+
+/// Forwards to a resource whose type is known only through its operations.
+class erased_resource
+{
+public:
+    void* allocate_sync(std::size_t bytes, std::size_t alignment = default_cuda_malloc_alignment)
+    {
+        return operations_->allocate_sync(object_, bytes, alignment);
+    }
+    void deallocate_sync(void* ptr, std::size_t bytes, std::size_t alignment = default_cuda_malloc_alignment)
+    {
+        operations_->deallocate_sync(object_, ptr, bytes, alignment);
+    }
+    void* allocate(stream_ref stream, std::size_t bytes, std::size_t alignment = default_cuda_malloc_alignment)
+    {
+        return operations_->allocate(object_, stream, bytes, alignment);
+    }
+    void deallocate(stream_ref stream,
+                    void* ptr,
+                    std::size_t bytes,
+                    std::size_t alignment = default_cuda_malloc_alignment)
+    {
+        operations_->deallocate(object_, stream, ptr, bytes, alignment);
+    }
+
+    friend bool operator==(const erased_resource& a, const erased_resource& b)
+    {
+        return *a.operations_->type == *b.operations_->type && a.operations_->equal(a.object_, b.object_);
+    }
+
+protected:
+    erased_resource(void* object, const operations* ops) noexcept : object_(object), operations_(ops)
+    {
+    }
+
+    void* object_;
+    const operations* operations_;
+};
+
+} // namespace detail
+
+/// Non-owning, type-erased reference to a resource with the given properties.
+template <class... Properties>
+class resource_ref : public detail::erased_resource
+{
+public:
+    template <class Resource>
+        requires(!detail::is_type_erased<std::remove_const_t<Resource>> && resource<Resource> &&
+                 (has_property<Resource, Properties> && ...))
+    resource_ref(Resource& res) noexcept
+        : erased_resource(std::addressof(res), &detail::operations_for<Resource>)
+    {
+    }
+
+    resource_ref(any_resource<Properties...>& res) noexcept : erased_resource(res)
+    {
+    }
+
+    template <class Property>
+        requires(std::same_as<Property, Properties> || ...)
+    friend void get_property(const resource_ref&, Property) noexcept
+    {
+    }
+};
+
+/// Owning, type-erased, movable resource with the given properties.
+template <class... Properties>
+class any_resource : public detail::erased_resource
+{
+public:
+    template <class Resource>
+        requires(!detail::is_type_erased<std::remove_cvref_t<Resource>> && resource<std::remove_cvref_t<Resource>> &&
+                 (has_property<std::remove_cvref_t<Resource>, Properties> && ...))
+    any_resource(Resource&& res) : any_resource(std::make_shared<std::remove_cvref_t<Resource>>(std::forward<Resource>(res)))
+    {
+    }
+
+    any_resource(any_resource&&) noexcept = default;
+    any_resource& operator=(any_resource&&) noexcept = default;
+
+    template <class Property>
+        requires(std::same_as<Property, Properties> || ...)
+    friend void get_property(const any_resource&, Property) noexcept
+    {
+    }
+
+private:
+    template <class Resource>
+    explicit any_resource(std::shared_ptr<Resource> owned)
+        : erased_resource(owned.get(), &detail::operations_for<Resource>), owned_(std::move(owned))
+    {
+    }
+
+    /// Shared only for its type-erased deleter; there is always one owner.
+    std::shared_ptr<void> owned_;
+};
+
+namespace detail
+{
+template <class... Properties>
+inline constexpr bool is_type_erased<resource_ref<Properties...>> = true;
+template <class... Properties>
+inline constexpr bool is_type_erased<any_resource<Properties...>> = true;
+} // namespace detail
+
+} // namespace mr
+
+} // namespace cuda

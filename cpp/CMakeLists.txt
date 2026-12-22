@@ -166,8 +166,8 @@ target_link_libraries(${CUCIM_PACKAGE_NAME}
             # is in no export set, which install(EXPORT) rejects. CCCL::CCCL is
             # IMPORTED, and with the libcudacxx component that cucim-config
             # asks for it links only CCCL::libcudacxx.
-            $<INSTALL_INTERFACE:CCCL::CCCL>
-            CUDA::cudart_static
+            $<INSTALL_INTERFACE:${CUCIM_CCCL_INSTALL_TARGET}>
+            ${CUCIM_GPU_RUNTIME}
         PRIVATE
             deps::abseil
             deps::gds
@@ -196,7 +196,10 @@ target_include_directories(${CUCIM_PACKAGE_NAME}
         BEFORE
         PUBLIC
             $<BUILD_INTERFACE:${CUCIM_CCCL_INCLUDE_DIRS}>
+            $<$<BOOL:${CUCIM_ENABLE_HIP}>:$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${CUCIM_PACKAGE_NAME}/hip>>
         )
+
+target_compile_definitions(${CUCIM_PACKAGE_NAME} PRIVATE CUCIM_ENABLE_HIP=$<BOOL:${CUCIM_ENABLE_HIP}>)
 
 if (CUCIM_STATIC_GDS)
     target_link_libraries(${CUCIM_PACKAGE_NAME}

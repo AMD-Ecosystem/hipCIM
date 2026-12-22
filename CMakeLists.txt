@@ -18,18 +18,25 @@ file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/VERSION VERSION)
 string(REGEX REPLACE "^([0-9]+\\.[0-9]+\\.[0-9]+).*$" "\\1" VERSION ${VERSION})
 set(PROJECT_VERSION_BUILD dev)
 
-# Fetch rapids-cmake (used to obtain the RAPIDS-pinned CCCL version)
-include(${CMAKE_CURRENT_LIST_DIR}/cmake/rapids_config.cmake)
+# Build for AMD GPUs with HIP. The sources keep their CUDA names; the headers in
+# cpp/hip/include map the ones in use to HIP.
+option(CUCIM_ENABLE_HIP "Build for AMD GPUs with HIP instead of CUDA" OFF)
 
-# Build for all RAPIDS-supported GPU architectures unless CMAKE_CUDA_ARCHITECTURES
-# or the CUDAARCHS environment variable is set (e.g. CUDAARCHS=NATIVE for the
-# GPU(s) in the build machine only).
-include(rapids-cuda)
-rapids_cuda_init_architectures(libcucim)
+if (NOT CUCIM_ENABLE_HIP)
+    # Fetch rapids-cmake (used to obtain the RAPIDS-pinned CCCL version)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/rapids_config.cmake)
+
+    # Build for all RAPIDS-supported GPU architectures unless CMAKE_CUDA_ARCHITECTURES
+    # or the CUDAARCHS environment variable is set (e.g. CUDAARCHS=NATIVE for the
+    # GPU(s) in the build machine only).
+    include(rapids-cuda)
+    rapids_cuda_init_architectures(libcucim)
+    set(CUCIM_CUDA_LANGUAGE CUDA)
+endif()
 
 # Append local cmake module path
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cpp/cmake/modules")
-project(libcucim VERSION ${VERSION} DESCRIPTION "libcucim" LANGUAGES CXX CUDA)
+project(libcucim VERSION ${VERSION} DESCRIPTION "libcucim" LANGUAGES CXX ${CUCIM_CUDA_LANGUAGE})
 
 ################################################################################
 # Include utilities
@@ -61,7 +68,13 @@ if (NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
 endif ()
 
-find_package(CUDAToolkit REQUIRED)
+if (CUCIM_ENABLE_HIP)
+    find_package(hip REQUIRED CONFIG)
+    set(CUCIM_GPU_RUNTIME hip::host)
+else()
+    find_package(CUDAToolkit REQUIRED)
+    set(CUCIM_GPU_RUNTIME CUDA::cudart_static)
+endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED YES)
 set(CMAKE_CUDA_STANDARD ${CMAKE_CXX_STANDARD})
@@ -80,6 +93,10 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN YES)
 # Set RPATH
 if (NOT APPLE)
     set(CMAKE_INSTALL_RPATH $ORIGIN)
+    if (CUCIM_ENABLE_HIP)
+        # The ROCm libraries in the ROCm wheels, seen from cucim/clara in site-packages
+        list(APPEND CMAKE_INSTALL_RPATH $ORIGIN/../../_rocm_sdk_core/lib)
+    endif()
 endif()
 
 # Set Installation setup
@@ -135,13 +152,19 @@ superbuild_depend(taskflow)
 # include/rapids and lib/rapids, so that installed consumers of that public
 # header find it next to cuCIM; cuCIM does not otherwise use rapids-cmake
 # export sets.
-include(rapids-cmake)
-include(rapids-cpm)
-rapids_cpm_init()
-include(${rapids-cmake-dir}/cpm/cccl.cmake)
-rapids_cpm_cccl(INSTALL_EXPORT_SET cucim-exports)
-set(CUCIM_CCCL_INSTALL_LIBDIR "${CMAKE_INSTALL_LIBDIR}/rapids")
-get_target_property(CUCIM_CCCL_INCLUDE_DIRS CCCL::libcudacxx INTERFACE_INCLUDE_DIRECTORIES)
+if (CUCIM_ENABLE_HIP)
+    # cpp/hip/include provides the cuda::mr types
+    set(CUCIM_CCCL_INCLUDE_DIRS ${CMAKE_CURRENT_LIST_DIR}/cpp/hip/include)
+else()
+    include(rapids-cmake)
+    include(rapids-cpm)
+    rapids_cpm_init()
+    include(${rapids-cmake-dir}/cpm/cccl.cmake)
+    rapids_cpm_cccl(INSTALL_EXPORT_SET cucim-exports)
+    set(CUCIM_CCCL_INSTALL_LIBDIR "${CMAKE_INSTALL_LIBDIR}/rapids")
+    get_target_property(CUCIM_CCCL_INCLUDE_DIRS CCCL::libcudacxx INTERFACE_INCLUDE_DIRECTORIES)
+    set(CUCIM_CCCL_INSTALL_TARGET CCCL::CCCL)
+endif()
 
 ################################################################################
 # Define some names
@@ -218,6 +241,13 @@ install(DIRECTORY
             ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include/ # Suffix '/' is necessary to not copy to install/include/include folder.
         DESTINATION
             ${CMAKE_INSTALL_INCLUDEDIR})
+
+if (CUCIM_ENABLE_HIP)
+    install(DIRECTORY
+                ${CMAKE_CURRENT_SOURCE_DIR}/cpp/hip/include/
+            DESTINATION
+                ${CMAKE_INSTALL_INCLUDEDIR}/${CUCIM_PACKAGE_NAME}/hip)
+endif()
 
 # Copy 3rdparty headers
 install(DIRECTORY

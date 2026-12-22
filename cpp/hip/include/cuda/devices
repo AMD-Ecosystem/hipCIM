@@ -1,0 +1,28 @@
+// -*- C++ -*-
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#pragma once
+
+namespace cuda
+{
+
+/// Non-owning reference to a device, by ordinal.
+class device_ref
+{
+public:
+    constexpr explicit device_ref(int id) noexcept : id_(id)
+    {
+    }
+
+    constexpr int get() const noexcept
+    {
+        return id_;
+    }
+
+private:
+    int id_;
+};
+
+} // namespace cuda

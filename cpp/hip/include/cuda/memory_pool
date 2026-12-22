@@ -1,0 +1,98 @@
+// -*- C++ -*-
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#pragma once
+
+#include <cuda/devices>
+#include <cuda/memory_resource>
+
+#include <cuda_runtime.h>
+
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+
+namespace cuda
+{
+
+/// A failed runtime call.
+class cuda_error : public std::runtime_error
+{
+public:
+    cuda_error(cudaError_t status, const char* what)
+        : std::runtime_error(std::string(what) + ": " + cudaGetErrorString(status)), status_(status)
+    {
+    }
+
+    cudaError_t status() const noexcept
+    {
+        return status_;
+    }
+
+private:
+    cudaError_t status_;
+};
+
+/// Non-owning reference to a device memory pool.
+class device_memory_pool_ref
+{
+public:
+    explicit device_memory_pool_ref(hipMemPool_t pool) noexcept : pool_(pool)
+    {
+    }
+
+    void* allocate(stream_ref stream, std::size_t bytes, std::size_t alignment = mr::default_cuda_malloc_alignment)
+    {
+        if (alignment == 0 || alignment > mr::default_cuda_malloc_alignment ||
+            mr::default_cuda_malloc_alignment % alignment != 0)
+        {
+            throw std::invalid_argument("device_memory_pool_ref: alignment must divide 256");
+        }
+        void* ptr = nullptr;
+        check(hipMallocFromPoolAsync(&ptr, bytes, pool_, stream.get()), "hipMallocFromPoolAsync failed");
+        return ptr;
+    }
+
+    /// The memory may be used on any stream once this returns.
+    void* allocate_sync(std::size_t bytes, std::size_t alignment = mr::default_cuda_malloc_alignment)
+    {
+        const stream_ref stream{ cudaStream_t{} };
+        void* ptr = allocate(stream, bytes, alignment);
+        const hipError_t status = hipStreamSynchronize(stream.get());
+        if (status != hipSuccess)
+        {
+            static_cast<void>(hipFreeAsync(ptr, stream.get()));
+            check(status, "hipStreamSynchronize failed");
+        }
+        return ptr;
+    }
+
+private:
+    static void check(hipError_t status, const char* what)
+    {
+        if (status != hipSuccess)
+        {
+            static_cast<void>(hipGetLastError());
+            throw cuda_error(status, what);
+        }
+    }
+
+    hipMemPool_t pool_;
+};
+
+/// The default memory pool of *device*.
+inline device_memory_pool_ref device_default_memory_pool(device_ref device)
+{
+    hipMemPool_t pool = nullptr;
+    const hipError_t status = hipDeviceGetDefaultMemPool(&pool, device.get());
+    if (status != hipSuccess)
+    {
+        static_cast<void>(hipGetLastError());
+        throw cuda_error(status, "hipDeviceGetDefaultMemPool failed");
+    }
+    return device_memory_pool_ref(pool);
+}
+
+} // namespace cuda

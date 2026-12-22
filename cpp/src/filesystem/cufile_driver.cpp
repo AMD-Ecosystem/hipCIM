@@ -317,7 +317,9 @@ CuFileDriverInitializer::CuFileDriverInitializer()
         }
         else
         {
-            cucim::print(stderr, "cuFileDriverGetProperties() failed!\n");
+            // hipFile up to 0.6 does not implement this call
+            max_device_cache_size_ = DEFAULT_MAX_CACHE_SIZE;
+            max_host_cache_size_ = DEFAULT_MAX_CACHE_SIZE;
         }
         // cucim::print(stderr, "CuFileDriver opened!\n");
     }
@@ -462,6 +464,13 @@ ssize_t CuFileDriver::pread(void* buf, size_t count, off_t file_offset, off_t bu
         //        }
     }
     memory_type = attributes.type;
+#if CUCIM_ENABLE_HIP
+    // hipFile accepts only device memory, so pinned and managed memory are handled like other host memory.
+    if (memory_type == cudaMemoryTypeHost || memory_type == cudaMemoryTypeManaged)
+    {
+        memory_type = cudaMemoryTypeUnregistered;
+    }
+#endif
 
     bool staged_copy_issued = false;
     auto copy_to_device = [&](void* dest, const void* src, size_t size) {
@@ -799,6 +808,13 @@ ssize_t CuFileDriver::pwrite(const void* buf, size_t count, off_t file_offset, o
         return -1;
     }
     memory_type = attributes.type;
+#if CUCIM_ENABLE_HIP
+    // hipFile accepts only device memory, so pinned and managed memory are handled like other host memory.
+    if (memory_type == cudaMemoryTypeHost || memory_type == cudaMemoryTypeManaged)
+    {
+        memory_type = cudaMemoryTypeUnregistered;
+    }
+#endif
 
     if (file_type == FileHandleType::kPosix)
     {

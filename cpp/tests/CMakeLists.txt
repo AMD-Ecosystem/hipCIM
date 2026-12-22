@@ -30,6 +30,10 @@ set_target_properties(cucim_tests
 target_compile_features(cucim_tests PRIVATE ${CUCIM_REQUIRED_FEATURES})
 # Use generator expression to avoid `nvcc fatal   : Value '-std=c++20' is not defined for option 'Werror'`
 target_compile_options(cucim_tests PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Werror -Wall -Wextra>)
+if (CUCIM_ENABLE_HIP)
+    # hipError_t is [[nodiscard]]; test_cufile.cpp ignores the status of some calls
+    target_compile_options(cucim_tests PRIVATE -Wno-unused-result)
+endif()
 target_compile_definitions(cucim_tests
     PUBLIC
         CUCIM_VERSION=${PROJECT_VERSION}
@@ -47,7 +51,7 @@ find_package(Threads REQUIRED)
 
 target_link_libraries(cucim_tests
         PRIVATE
-            CUDA::cudart_static
+            ${CUCIM_GPU_RUNTIME}
             ${CUCIM_PACKAGE_NAME}
             deps::catch2
             deps::openslide

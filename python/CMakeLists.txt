@@ -17,18 +17,25 @@ file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/../VERSION VERSION)
 # strip prerelease version info
 string(REGEX REPLACE "^([0-9]+\\.[0-9]+\\.[0-9]+).*$" "\\1" VERSION ${VERSION})
 
-# Fetch rapids-cmake (used to obtain the RAPIDS-pinned CCCL version)
-include(${CMAKE_CURRENT_LIST_DIR}/../cmake/rapids_config.cmake)
+# Build for AMD GPUs with HIP. The sources keep their CUDA names; the headers in
+# cpp/hip/include map the ones in use to HIP.
+option(CUCIM_ENABLE_HIP "Build for AMD GPUs with HIP instead of CUDA" OFF)
 
-# Build for all RAPIDS-supported GPU architectures unless CMAKE_CUDA_ARCHITECTURES
-# or the CUDAARCHS environment variable is set (e.g. CUDAARCHS=NATIVE for the
-# GPU(s) in the build machine only).
-include(rapids-cuda)
-rapids_cuda_init_architectures(cucim)
+if (NOT CUCIM_ENABLE_HIP)
+    # Fetch rapids-cmake (used to obtain the RAPIDS-pinned CCCL version)
+    include(${CMAKE_CURRENT_LIST_DIR}/../cmake/rapids_config.cmake)
+
+    # Build for all RAPIDS-supported GPU architectures unless CMAKE_CUDA_ARCHITECTURES
+    # or the CUDAARCHS environment variable is set (e.g. CUDAARCHS=NATIVE for the
+    # GPU(s) in the build machine only).
+    include(rapids-cuda)
+    rapids_cuda_init_architectures(cucim)
+    set(CUCIM_CUDA_LANGUAGE CUDA)
+endif()
 
 # Append local cmake module path
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake/modules")
-project(cucim VERSION ${VERSION} DESCRIPTION "cucim" LANGUAGES CXX CUDA)
+project(cucim VERSION ${VERSION} DESCRIPTION "cucim" LANGUAGES CXX ${CUCIM_CUDA_LANGUAGE})
 
 ################################################################################
 # Include utilities
@@ -60,7 +67,9 @@ if (NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
 endif ()
 
-find_package(CUDAToolkit) # cucim library depends on CUDA::cudart_static
+if (NOT CUCIM_ENABLE_HIP)
+    find_package(CUDAToolkit) # cucim library depends on CUDA::cudart_static
+endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED YES)
 set(CMAKE_CUDA_STANDARD ${CMAKE_CXX_STANDARD})
@@ -76,6 +85,10 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN YES)
 # Set RPATH
 if (NOT APPLE)
     set(CMAKE_INSTALL_RPATH $ORIGIN)
+    if (CUCIM_ENABLE_HIP)
+        # The ROCm libraries in the ROCm wheels, seen from cucim/clara in site-packages
+        list(APPEND CMAKE_INSTALL_RPATH $ORIGIN/../../_rocm_sdk_core/lib)
+    endif()
 endif()
 
 # Set Installation setup
@@ -98,11 +111,13 @@ superbuild_depend(json)
 
 # Use the CCCL version pinned by rapids-cmake (as other RAPIDS projects do)
 # rather than the one bundled with the CUDA Toolkit.
-include(rapids-cmake)
-include(rapids-cpm)
-rapids_cpm_init()
-include(${rapids-cmake-dir}/cpm/cccl.cmake)
-rapids_cpm_cccl()
+if (NOT CUCIM_ENABLE_HIP)
+    include(rapids-cmake)
+    include(rapids-cpm)
+    rapids_cpm_init()
+    include(${rapids-cmake-dir}/cpm/cccl.cmake)
+    rapids_cpm_cccl()
+endif()
 
 find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module Development.SABIModule)
 execute_process(

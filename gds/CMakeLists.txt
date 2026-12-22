@@ -17,7 +17,9 @@ if (NOT APPLE)
 endif ()
 
 # Find CUDA Toolkit for cudart and cufile.
-find_package(CUDAToolkit REQUIRED COMPONENTS cuFile)
+if (NOT CUCIM_ENABLE_HIP)
+    find_package(CUDAToolkit REQUIRED COMPONENTS cuFile)
+endif()
 
 ################################################################################
 # Add library: cufile_stub
@@ -63,7 +65,15 @@ else()
     )
 endif()
 
+if (CUCIM_ENABLE_HIP)
+    # hipfile.h comes from the ROCm include directory
+    target_link_libraries(cufile_stub PUBLIC ${CUCIM_GPU_RUNTIME})
+    target_include_directories(cufile_stub PUBLIC ${CUCIM_CCCL_INCLUDE_DIRS})
+endif()
+
 target_compile_definitions(cufile_stub
+PRIVATE
+    CUCIM_ENABLE_HIP=$<BOOL:${CUCIM_ENABLE_HIP}>
 PUBLIC
     CUCIM_SUPPORT_GDS=$<BOOL:${CUCIM_SUPPORT_GDS}>
     CUCIM_STATIC_GDS=$<BOOL:${CUCIM_STATIC_GDS}>
