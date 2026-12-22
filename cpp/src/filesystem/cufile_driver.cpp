@@ -334,6 +334,11 @@ CuFileDriverInitializer::CuFileDriverInitializer()
 }
 CuFileDriverInitializer::~CuFileDriverInitializer()
 {
+#if CUCIM_ENABLE_HIP
+    // In a program that links libcucim, hipFile's own static objects are already destroyed here, and
+    // hipFileDriverClose() would use them. The driver ends with the process.
+    is_available_ = false;
+#endif
     if (is_available_)
     {
         CUfileError_t status = cuFileDriverClose();
