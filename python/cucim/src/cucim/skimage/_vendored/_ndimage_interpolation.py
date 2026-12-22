@@ -305,9 +305,9 @@ def spline_filter1d(
         if math.prod(x.shape[axis + 1 :]) <= 1024:
             block_size = min(block_size, 32)
         elif block_size > 1024:
-            block_size = runtime.deviceGetAttribute(
-                runtime.cudaDevAttrMaxThreadsPerBlock, runtime.getDevice()
-            )
+            block_size = runtime.getDeviceProperties(runtime.getDevice())[
+                "maxThreadsPerBlock"
+            ]
         kern = core.get_raw_spline1d_kernel(
             axis,
             ndim,

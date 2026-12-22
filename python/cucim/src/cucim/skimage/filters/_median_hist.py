@@ -43,6 +43,12 @@ def _get_hist_dtype(footprint_shape):
     return _dtype_to_CUDA_int_type(dtype), dtype
 
 
+def _get_device_properties():
+    # Device().attributes reports wrong values on ROCm with CuPy 14.2
+    runtime = cp.cuda.runtime
+    return runtime.getDeviceProperties(runtime.getDevice())
+
+
 def _gen_global_definitions(
     image_t="unsigned char",
     hist_offset=0,
@@ -377,8 +383,7 @@ def _get_kernel_params(
     # block0 must be at least the warp size
     block0 = 32 * math.ceil(hist_size_max / 32)
     if block0 > 256:
-        d = cp.cuda.Device()
-        max_block_x = d.attributes["MaxBlockDimX"]
+        max_block_x = _get_device_properties()["maxThreadsDim"][0]
         if block0 > max_block_x:
             raise KernelResourceError(
                 f"The requested block size of {block0} for the first dimension"
@@ -408,8 +413,7 @@ def _get_kernel_params(
         smem_size = _check_shared_memory_requirement_bytes(
             hist_dtype, hist_size_coarse, hist_size_fine
         )
-        d = cp.cuda.Device()
-        smem_available = d.attributes["MaxSharedMemoryPerBlock"]
+        smem_available = _get_device_properties()["sharedMemPerBlock"]
         if smem_size > smem_available:
             raise KernelResourceError(
                 f"Shared memory requirement of {smem_size} bytes per block"

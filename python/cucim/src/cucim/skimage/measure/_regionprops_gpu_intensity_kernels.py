@@ -198,7 +198,7 @@ def _get_intensity_img_kernel_dtypes(image_dtype):
         dtype = cp.uint64
         if image_dtype.itemsize > 4:
             min_max_dtype = cp.uint64
-            c_min_max_type = "uint64_t"
+            c_min_max_type = "unsigned long long"
         else:
             min_max_dtype = cp.uint32
             c_min_max_type = "uint32_t"
@@ -207,7 +207,7 @@ def _get_intensity_img_kernel_dtypes(image_dtype):
         dtype = cp.int64
         if image_dtype.itemsize > 4:
             min_max_dtype = cp.int64
-            c_min_max_type = "int64_t"
+            c_min_max_type = "long long"
         else:
             min_max_dtype = cp.int32
             c_min_max_type = "int32_t"

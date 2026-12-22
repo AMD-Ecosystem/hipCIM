@@ -14,7 +14,7 @@ import math
 import cupy as cp
 import numpy as np
 from cupyx.scipy import sparse
-from cupyx.scipy.sparse.linalg import cg, spsolve
+from cupyx.scipy.sparse.linalg import cg, splu, spsolve
 
 import cucim.skimage._vendored.ndimage as ndi
 
@@ -192,8 +192,14 @@ def _solve_linear_system(lap_sparse, B, tol, mode):
         # toarray will give a C contiguous output as desired
         B = B.T.toarray()
         X = cp.zeros_like(B)
+        if cp.cuda.runtime.is_hip:
+            # CuPy has no spsolve for ROCm; splu factorizes on the CPU and
+            # solves on the GPU.
+            solve = splu(lap_sparse.tocsc()).solve
+        else:
+            solve = functools.partial(spsolve, lap_sparse)
         for n, b in enumerate(B):
-            X[n, :] = spsolve(lap_sparse, b)
+            X[n, :] = solve(b)
     else:
         maxiter = None
         if mode == "cg":

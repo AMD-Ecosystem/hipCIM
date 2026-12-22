@@ -761,16 +761,25 @@ typedef {index_type} idx_t;
 // before it. Element i of channel ch is at lines[i * CH + ch].
 constexpr int CH = {channels};
 
+// Mask of the calling thread's 32-lane warp for the shuffles below.
+#ifdef __HIP__
+// HIP masks are 64 bits wide, and a 64-lane wavefront holds two such warps,
+// one of which may have returned already.
+#define WARP_MASK (0xffffffffull << (__lane_id() & 32))
+#else
+#define WARP_MASK 0xffffffffu
+#endif
+
 __device__ __forceinline__ void scan_transform(P &A, T (&B)[CH])
 {{
     // Inclusive warp scan composing the runs' carry maps x -> A * x + B.
     #pragma unroll
     for (int offset = 1; offset < 32; offset <<= 1) {{
-        P A_up = __shfl_up_sync(0xffffffffu, A, offset);
+        P A_up = __shfl_up_sync(WARP_MASK, A, offset);
         T B_up[CH];
         #pragma unroll
         for (int ch = 0; ch < CH; ++ch) {{
-            B_up[ch] = __shfl_up_sync(0xffffffffu, B[ch], offset);
+            B_up[ch] = __shfl_up_sync(WARP_MASK, B[ch], offset);
         }}
         if ((threadIdx.x & 31) >= offset) {{
             #pragma unroll
@@ -786,10 +795,10 @@ __device__ __forceinline__ void run_carry_in(
     P A, const T (&B)[CH], const T* __restrict__ init, T (&carry)[CH])
 {{
     // Carries entering this lane's run, from the exclusive scan.
-    P A_prev = __shfl_up_sync(0xffffffffu, A, 1);
+    P A_prev = __shfl_up_sync(WARP_MASK, A, 1);
     #pragma unroll
     for (int ch = 0; ch < CH; ++ch) {{
-        T B_prev = __shfl_up_sync(0xffffffffu, B[ch], 1);
+        T B_prev = __shfl_up_sync(WARP_MASK, B[ch], 1);
         carry[ch] = (threadIdx.x & 31) == 0 ? init[ch]
                                              : A_prev * init[ch] + B_prev;
     }}
@@ -1040,9 +1049,13 @@ _DEFAULT_MAX_DYNAMIC_SHARED_MEMORY = 48 * 1024
 
 @cupy.memoize(for_each_device=True)
 def _max_dynamic_shared_memory():
-    attributes = cupy.cuda.Device().attributes
-    return attributes.get(
-        "MaxSharedMemoryPerBlockOptin", _DEFAULT_MAX_DYNAMIC_SHARED_MEMORY
+    runtime = cupy.cuda.runtime
+    properties = runtime.getDeviceProperties(runtime.getDevice())
+    if runtime.is_hip:
+        # HIP has one limit, available without opting in.
+        return properties["sharedMemPerBlock"]
+    return properties.get(
+        "sharedMemPerBlockOptin", _DEFAULT_MAX_DYNAMIC_SHARED_MEMORY
     )
 
 
@@ -1188,7 +1201,7 @@ def get_warp_spline1d_kernel(
         )
     code += _WARP_SPLINE1D_FOOTER
     kernel = cupy.RawKernel(code, kernel_name)
-    if opt_in_shared_memory:
+    if opt_in_shared_memory and not cupy.cuda.runtime.is_hip:
         # This function attribute is shared by launches of the cached kernel.
         # Set a fixed ceiling so overlapping host calls cannot lower it.
         kernel.max_dynamic_shared_size_bytes = _max_dynamic_shared_memory()

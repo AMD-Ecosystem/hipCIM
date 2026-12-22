@@ -222,6 +222,9 @@ def _call_kernel(
 _ndimage_includes = r"""
 #include <cupy/cuda_workaround.h>  // provide std:: coverage
 #include <cupy/math_constants.h>
+#ifdef __HIP__
+#include <type_traits>  // cuda_workaround.h is empty for HIP
+#endif
 
 template<> struct std::is_floating_point<float16> : std::true_type {};
 template<> struct std::is_signed<float16> : std::true_type {};
@@ -229,19 +232,48 @@ template<> struct std::is_signed<float16> : std::true_type {};
 
 
 _ndimage_CAST_FUNCTION = """
+#ifdef __HIP__
+// CUDA saturates a floating-point value that is out of range for a 64-bit
+// integer. AMD GPUs convert the two 32-bit halves separately, so 2^63 becomes
+// 0x7fffffff00000000 instead of the largest int64.
+template <class B, class A>
+struct is_float_to_int64 {
+    static constexpr bool value = std::is_floating_point<A>::value
+                                  && std::is_integral<B>::value
+                                  && sizeof(B) == 8;
+};
+
+template <class B, class A>
+__device__ __forceinline__
+typename std::enable_if<!is_float_to_int64<B, A>::value, B>::type
+convert(A a) { return (B)a; }
+
+template <class B, class A>
+__device__ __forceinline__
+typename std::enable_if<is_float_to_int64<B, A>::value, B>::type
+convert(A a) {
+    constexpr bool is_signed = std::is_signed<B>::value;
+    const double limit = is_signed ? 0x1p63 : 0x1p64;
+    return static_cast<double>(a) >= limit ? (B)(~0ull >> is_signed) : (B)a;
+}
+#else
+template <class B, class A>
+__device__ __forceinline__ B convert(A a) { return (B)a; }
+#endif
+
 // Implements a casting function to make it compatible with scipy
 // Use like cast<to_type>(value)
 template <class B, class A>
 __device__ __forceinline__
 typename std::enable_if<(!std::is_floating_point<A>::value
                          || std::is_signed<B>::value), B>::type
-cast(A a) { return (B)a; }
+cast(A a) { return convert<B>(a); }
 
 template <class B, class A>
 __device__ __forceinline__
 typename std::enable_if<(std::is_floating_point<A>::value
                          && (!std::is_signed<B>::value)), B>::type
-cast(A a) { return (a >= 0) ? (B)a : -(B)(-a); }
+cast(A a) { return (a >= 0) ? convert<B>(a) : -convert<B>(-a); }
 
 template <class T>
 __device__ __forceinline__ bool nonzero(T x) { return x != static_cast<T>(0); }

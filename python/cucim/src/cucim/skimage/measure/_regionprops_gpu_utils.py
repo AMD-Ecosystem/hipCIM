@@ -16,6 +16,9 @@ from cucim.skimage.util import map_array
 # double specializations below compare in double precision.
 _includes = r"""
 #include <cupy/cuda_workaround.h>  // provide std:: coverage
+#ifdef __HIP__
+#include <cstdint>  // cuda_workaround.h is empty for HIP
+#endif
 
 template <typename T>
 __device__ __forceinline__ void cucim_atomic_min(T* address, T val) {
