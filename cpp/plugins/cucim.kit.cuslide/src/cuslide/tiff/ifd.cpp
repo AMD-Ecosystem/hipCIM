@@ -31,7 +31,11 @@
 #include "cuslide/deflate/deflate.h"
 #include "cuslide/jpeg/libjpeg_turbo.h"
 #include "cuslide/jpeg2k/libopenjpeg.h"
-#include "cuslide/loader/nvjpeg_processor.h"
+#if CUCIM_ENABLE_HIP
+#    include "cuslide/loader/rocjpeg_processor.h"
+#else
+#    include "cuslide/loader/nvjpeg_processor.h"
+#endif
 #include "cuslide/lzw/lzw.h"
 #include "cuslide/raw/raw.h"
 #include "tiff.h"
@@ -266,9 +270,15 @@ bool IFD::read(const TIFF* tiff,
                 const void* jpegtable_data = jpegtable.data();
                 uint32_t jpegtable_size = jpegtable.size();
 
+#if CUCIM_ENABLE_HIP
+                auto nvjpeg_processor = std::make_unique<cuslide::loader::RocJpegProcessor>(
+                    tiff->file_handle_, ifd, out_device, batch_size, maximum_tile_count,
+                    static_cast<const uint8_t*>(jpegtable_data), jpegtable_size, ifd->jpeg_color_space_);
+#else
                 auto nvjpeg_processor = std::make_unique<cuslide::loader::NvJpegProcessor>(
                     tiff->file_handle_, ifd, request_location->data(), request_size->data(), location_len, batch_size,
                     maximum_tile_count, static_cast<const uint8_t*>(jpegtable_data), jpegtable_size);
+#endif
 
                 // Update prefetch_factor
                 prefetch_factor = nvjpeg_processor->preferred_loader_prefetch_factor();

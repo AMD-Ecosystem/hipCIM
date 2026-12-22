@@ -37,7 +37,7 @@ target_compile_definitions(cuslide_tests
 )
 target_link_libraries(cuslide_tests
         PRIVATE
-            CUDA::cudart_static
+            ${CUCIM_GPU_RUNTIME}
             cucim::cucim
             ${CUCIM_PLUGIN_NAME}
             deps::catch2

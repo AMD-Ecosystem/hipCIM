@@ -58,8 +58,29 @@ if (NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
 endif()
 
-# Find CUDAToolkit
-find_package(CUDAToolkit REQUIRED)
+option(CUCIM_ENABLE_HIP "Build for AMD GPUs with HIP instead of CUDA" OFF)
+if (CUCIM_ENABLE_HIP)
+    enable_language(HIP)
+    find_package(hip REQUIRED CONFIG)
+    find_package(rocjpeg REQUIRED CONFIG)
+    set(CUCIM_GPU_RUNTIME hip::host)
+    set(CUSLIDE_JPEG_DECODER_SOURCES
+        src/cuslide/jpeg/interleave.h
+        src/cuslide/jpeg/interleave.hip
+        src/cuslide/jpeg/jpeg_header.cpp
+        src/cuslide/jpeg/jpeg_header.h
+        src/cuslide/jpeg/librocjpeg.cpp
+        src/cuslide/jpeg/librocjpeg.h
+        src/cuslide/loader/rocjpeg_processor.cpp
+        src/cuslide/loader/rocjpeg_processor.h)
+else()
+    # Find CUDAToolkit
+    find_package(CUDAToolkit REQUIRED)
+    set(CUCIM_GPU_RUNTIME CUDA::cudart_static)
+    set(CUSLIDE_JPEG_DECODER_SOURCES
+        src/cuslide/loader/nvjpeg_processor.cpp
+        src/cuslide/loader/nvjpeg_processor.h)
+endif()
 # For Threads::Threads
 find_package(Threads REQUIRED)
 
@@ -76,6 +97,10 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN YES)
 # Set RPATH
 if (NOT APPLE)
     set(CMAKE_INSTALL_RPATH $ORIGIN)
+    if (CUCIM_ENABLE_HIP)
+        # The ROCm libraries in the ROCm wheels, seen from cucim/clara in site-packages
+        list(APPEND CMAKE_INSTALL_RPATH $ORIGIN/../../_rocm_sdk_core/lib)
+    endif()
 endif()
 
 # Set Installation setup
@@ -149,8 +174,7 @@ add_library(${CUCIM_PLUGIN_NAME}
     src/cuslide/jpeg2k/color_table.h
     src/cuslide/jpeg2k/libopenjpeg.cpp
     src/cuslide/jpeg2k/libopenjpeg.h
-    src/cuslide/loader/nvjpeg_processor.cpp
-    src/cuslide/loader/nvjpeg_processor.h
+    ${CUSLIDE_JPEG_DECODER_SOURCES}
     ${deps-libopenjpeg_SOURCE_DIR}/src/bin/common/color.c  # for color_sycc_to_rgb() and color_apply_icc_profile()
     src/cuslide/lzw/lzw.cpp
     src/cuslide/lzw/lzw.h
@@ -203,7 +227,16 @@ target_link_libraries(${CUCIM_PLUGIN_NAME}
             deps::json
             deps::libdeflate
         )
-if (TARGET CUDA::nvjpeg_static)
+if (CUCIM_ENABLE_HIP)
+        target_link_libraries(${CUCIM_PLUGIN_NAME}
+            PRIVATE
+                rocjpeg::rocjpeg
+                ${CUCIM_GPU_RUNTIME}
+        )
+        target_compile_definitions(${CUCIM_PLUGIN_NAME} PRIVATE CUCIM_ENABLE_HIP=1)
+        # Compress the device code, which a release build repeats for every GPU target.
+        target_compile_options(${CUCIM_PLUGIN_NAME} PRIVATE $<$<COMPILE_LANGUAGE:HIP>:--offload-compress>)
+elseif (TARGET CUDA::nvjpeg_static)
         target_link_libraries(${CUCIM_PLUGIN_NAME}
             PRIVATE
                 # Add nvjpeg before cudart_static so that nvjpeg.h in static library takes precedence.
