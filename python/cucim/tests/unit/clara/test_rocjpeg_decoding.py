@@ -269,3 +269,50 @@ def test_gpu_memory_follows_batch_size(tmp_path):
             done.set()
             thread.join()
     assert initial - lowest < 1024 * 2**20
+
+
+# Runs in a child process: libva reads the variable when a decoder is created,
+# and the failure used to end the process.
+_WRONG_DRIVER_SCRIPT = """
+import sys
+from cucim import CuImage
+
+path, batched = eval(sys.argv[1])
+arguments = {"batch_size": 2, "num_workers": 2} if batched else {}
+location = [(0, 0), (256, 0), (0, 256)] if batched else (0, 0)
+for _ in range(2):
+    try:
+        with CuImage(path) as img:
+            region = img.read_region(
+                location, (256, 256), device="cuda", **arguments
+            )
+            if batched:
+                list(region)
+    except RuntimeError as error:
+        print("error:", error)
+    else:
+        print("decoded")
+print("done")
+"""
+
+
+@pytest.mark.parametrize("batched", [False, True], ids=["whole", "batched"])
+def test_wrong_driver_name_raises(tmp_path, monkeypatch, batched):
+    path = _write_tiff(tmp_path / "x.tif", _make_image(SIZE), 256, "420")
+    monkeypatch.setenv("LIBVA_DRIVER_NAME", "no_such_driver")
+    result = subprocess.run(
+        [sys.executable, "-c", _WRONG_DRIVER_SCRIPT, repr((path, batched))],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = [
+        line
+        for line in result.stdout.splitlines()
+        if line.startswith(("error:", "decoded", "done"))
+    ]
+    if lines == ["decoded", "decoded", "done"]:
+        pytest.skip("this rocJPEG ignores LIBVA_DRIVER_NAME")
+    assert len(lines) == 3 and lines[-1] == "done", result.stdout
+    assert all("LIBVA_DRIVER_NAME" in line for line in lines[:2])

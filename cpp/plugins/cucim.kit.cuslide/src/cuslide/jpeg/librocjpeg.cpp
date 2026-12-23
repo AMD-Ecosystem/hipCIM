@@ -75,6 +75,10 @@ public:
     {
         {
             const std::lock_guard<std::mutex> lock(mutex_);
+            if (unsupported_.contains(device_id))
+            {
+                return nullptr;
+            }
             auto& handles = idle_[device_id];
             if (!handles.empty())
             {
@@ -84,19 +88,20 @@ public:
             }
         }
         RocJpegHandle handle = nullptr;
+        // A failed call can still return a handle. It is not destroyed, because rocJpegDestroy() before ROCm 10.4 then
+        // uses an uninitialized VA-API context and can crash.
         const RocJpegStatus status = rocJpegCreate(ROCJPEG_BACKEND_HARDWARE, device_id, &handle);
-        if (status != ROCJPEG_STATUS_SUCCESS && handle)
-        {
-            rocJpegDestroy(handle);
-        }
         if (status == ROCJPEG_STATUS_HW_JPEG_DECODER_NOT_SUPPORTED)
         {
+            // Ask only once, since each failed call leaks a handle.
+            const std::lock_guard<std::mutex> lock(mutex_);
+            unsupported_.insert(device_id);
             return nullptr;
         }
         if (status != ROCJPEG_STATUS_SUCCESS)
         {
             throw std::runtime_error(std::format(
-                "rocJPEG could not open the JPEG decoder of GPU {} ({}). It needs access to /dev/dri/renderD* and the VA-API driver radeonsi_drv_video.so",
+                "rocJPEG could not open the JPEG decoder of GPU {} ({}). It needs access to /dev/dri/renderD* and ROCm's VA-API driver. If the environment variable LIBVA_DRIVER_NAME is set, unset it before importing cucim",
                 device_id, rocJpegGetErrorName(status)));
         }
         return handle;
@@ -123,6 +128,7 @@ private:
 
     std::mutex mutex_;
     std::unordered_map<int, std::vector<RocJpegHandle>> idle_;
+    std::set<int> unsupported_; ///< GPUs without a JPEG decoder
 };
 
 ScopedHipDevice::ScopedHipDevice(int device_id)
