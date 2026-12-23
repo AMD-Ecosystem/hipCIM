@@ -77,6 +77,42 @@ Install for CUDA 13:
 pip install cucim-cu13
 ```
 
+### AMD GPUs (ROCm)
+
+cuCIM can be built for AMD GPUs with HIP, for Linux on x86_64 with Python 3.12 or later. The package is called `cucim-rocm-10-2`, after the ROCm version it was built with, and is imported as `cucim`. ROCm comes from AMD's Python packages.
+
+1. Uninstall `cucim`, `cucim-cu12`, `cucim-cu13` and `amd-hipcim` if they are present. They install the same `cucim` module, so `cucim-rocm-10-2` cannot share an environment with them. The same applies to CuPy: keep only `cupy-rocm-10-2`.
+
+2. Install CuPy for ROCm, which is not on PyPI, and the ROCm package for your GPU. This is the command for Python 3.12; for 3.13 or 3.14, replace both `cp312` in the URL. Replace `gfx942` with your GPU's target:
+
+   ```bash
+   pip install \
+     "https://github.com/ROCm/cupy/releases/download/v14.2.0-amd0/cupy_rocm_10_2-14.2.0%2Brocm10.2.amd0-cp312-cp312-manylinux_2_28_x86_64.whl" \
+     "rocm[device-gfx942]==10.2.*" \
+     --extra-index-url https://stable.repo.amd.com/rocm/whl-next/
+   ```
+
+3. [Build the cuCIM wheel](CONTRIBUTING.md#building-for-amd-gpus-rocm) and install it:
+
+   ```bash
+   pip install dist/cucim_rocm_10_2-*.whl --extra-index-url https://stable.repo.amd.com/rocm/whl-next/
+   ```
+
+**Supported GPUs:** the Linux targets of ROCm 10.2, which are gfx908, gfx90a, gfx942, gfx950, gfx1010 to gfx1012, gfx1030 to gfx1036, gfx1100 to gfx1103, gfx1150 to gfx1153, gfx1200, gfx1201 and gfx1250. With the ROCm package installed, `rocm_agent_enumerator` prints the target of the GPU in your machine. JPEG decoding on the GPU also needs access to the render devices in `/dev/dri`.
+
+**Reading images:**
+
+| Tile compression | `device="cpu"` | `device="cuda"` |
+|---|---|---|
+| JPEG | CPU (libjpeg-turbo) | GPU (rocJPEG) |
+| JPEG 2000, LZW, Deflate, none | CPU | not supported |
+
+- `device="cuda"` selects the AMD GPU; the name is the same as on NVIDIA GPUs.
+- Do not use `device="cuda"` for tiles that are not JPEG: it can end the process. Read them with `device="cpu"` and copy the result to the GPU, for example with `cupy.asarray`.
+- JPEG tiles that the GPU's decoder does not support, such as progressive JPEG or very small tiles, are decoded on the CPU and then copied to the GPU. cuCIM prints a warning with the reason.
+- rocJPEG takes its input from host memory, so JPEG tiles are not read with GPUDirect Storage. `cucim.clara.filesystem` uses hipFile, the ROCm counterpart of cuFile.
+- The `cuslide2` plugin described below needs nvImageCodec and is not available.
+
 ### Notebooks
 
 Please check out our [Welcome](notebooks/Welcome.ipynb) notebook ([NBViewer](https://nbviewer.org/github/rapidsai/cucim/blob/main/notebooks/Welcome.ipynb))

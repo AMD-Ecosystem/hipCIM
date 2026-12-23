@@ -203,6 +203,39 @@ However, if a build option or dependent packages are updated, the build can be f
 ./run build_local clean
 ```
 
+## Building for AMD GPUs (ROCm)
+
+This needs Linux on x86_64, GCC 13 or later, Python 3.12 or later, `git`, `make`, the OpenSlide development files (`libopenslide-dev` or `openslide-devel`), and `yasm` or `nasm`. ROCm and the other build tools are Python packages. Replace `gfx942` with the target of your GPU:
+
+```bash
+python3 -m venv cucim-rocm
+source cucim-rocm/bin/activate
+pip install \
+    "rocm[libraries,devel,device-gfx942]==10.2.*" "cmake>=4.3,<4.5" "nanobind>=3.1,<3.2" \
+    --extra-index-url https://stable.repo.amd.com/rocm/whl-next/
+
+export ROCM_PATH="$(rocm-sdk path --root)"
+export CMAKE_PREFIX_PATH="$ROCM_PATH"
+export CUCIM_ENABLE_HIP=ON
+./run build_local all release
+```
+
+The device code is built for the GPUs in the machine. For a package that runs on every Linux target of ROCm 10.2, set this before the last command:
+
+```bash
+export CUCIM_HIP_ARCHITECTURES="$(rocm-sdk targets)"
+```
+
+Then build the wheel. `RAPIDS_DISABLE_CUDA` keeps the build from looking for `nvcc`. The package name and its ROCm requirements come from the ROCm version of the C++ build:
+
+```bash
+RAPIDS_DISABLE_CUDA=true python -m pip wheel python/cucim/ -w dist --no-deps --disable-pip-version-check
+```
+
+The result is `dist/cucim_rocm_10_2-*.whl`. [README.md](README.md#amd-gpus-rocm) describes how to install it.
+
+Run `./run build_local clean` before a CUDA build in the same checkout.
+
 ## Building a Conda package
 
 **Setup**
