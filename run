@@ -308,6 +308,7 @@ build_local_cuslide_() {
         -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=TRUE \
         -DCMAKE_BUILD_TYPE="${build_type_str}" \
         -DCUCIM_ENABLE_HIP="${CUCIM_ENABLE_HIP:-OFF}" \
+        ${CUCIM_HIP_ARCHITECTURES:+"-DCMAKE_HIP_ARCHITECTURES=${CUCIM_HIP_ARCHITECTURES}"} \
         -DCMAKE_PREFIX_PATH="${prefix}" \
         -DCUCIM_INSTALL_TESTS="${CUCIM_INSTALL_TESTS:-ON}" \
         -DCUCIM_INSTALL_BENCHMARKS="${CUCIM_INSTALL_BENCHMARKS:-ON}" \
@@ -399,8 +400,10 @@ Arguments:
   $2 - build type [debug|release|rel-debug] (default: debug)
 
 Environment:
-  CUCIM_ENABLE_HIP - ON to build for AMD GPUs (default: OFF)
-  MAX_JOBS         - number of parallel compile jobs (default: all cores)
+  CUCIM_ENABLE_HIP        - ON to build for AMD GPUs (default: OFF)
+  CUCIM_HIP_ARCHITECTURES - GPU targets of a HIP build, separated by semicolons
+                            (default: the GPUs in this machine)
+  MAX_JOBS                - number of parallel compile jobs (default: all cores)
 '
 }
 build_local() {
