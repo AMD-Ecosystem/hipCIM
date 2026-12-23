@@ -19,8 +19,10 @@ add_executable(cuslide2_tests
         # test_read_rawtiff.cpp  # Disabled: requires libtiff-specific write_offsets_() method not available in nvImageCodec
         test_philips_tiff.cpp
         test_ome_xml.cpp
-        test_nvimgcodec_version.cpp
         )
+if (NOT CUCIM_ENABLE_HIP)
+    target_sources(cuslide2_tests PRIVATE test_nvimgcodec_version.cpp)
+endif()
 set_target_properties(cuslide2_tests
     PROPERTIES
         CXX_STANDARD 20
@@ -30,6 +32,11 @@ set_target_properties(cuslide2_tests
 target_compile_features(cuslide2_tests PRIVATE ${CUCIM_REQUIRED_FEATURES})
 # Use generator expression to avoid `nvcc fatal   : Value '-std=c++20' is not defined for option 'Werror'`
 target_compile_options(cuslide2_tests PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Werror -Wall -Wextra>)
+if (CUCIM_ENABLE_HIP)
+    # HIP functions are declared nodiscard, unlike those of CUDA.
+    target_compile_options(cuslide2_tests PRIVATE -Wno-unused-result)
+    set_target_properties(cuslide2_tests PROPERTIES LINKER_LANGUAGE CXX)
+endif()
 target_compile_definitions(cuslide2_tests
     PUBLIC
         CUSLIDE_VERSION=${PROJECT_VERSION}
@@ -40,7 +47,7 @@ target_compile_definitions(cuslide2_tests
 )
 target_link_libraries(cuslide2_tests
         PRIVATE
-            CUDA::cudart_static
+            ${CUCIM_GPU_RUNTIME}
             cucim::cucim
             cuslide2_core
             deps::catch2

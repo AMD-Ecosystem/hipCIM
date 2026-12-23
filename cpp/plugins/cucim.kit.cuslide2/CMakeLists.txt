@@ -56,8 +56,17 @@ if (NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
 endif()
 
-# Find CUDAToolkit as rmm depends on it
-find_package(CUDAToolkit REQUIRED)
+option(CUCIM_ENABLE_HIP "Build for AMD GPUs with HIP instead of CUDA" OFF)
+if (CUCIM_ENABLE_HIP)
+    enable_language(HIP)
+    find_package(hip REQUIRED CONFIG)
+    find_package(rocjpeg REQUIRED CONFIG)
+    set(CUCIM_GPU_RUNTIME hip::host)
+else()
+    # Find CUDAToolkit as rmm depends on it
+    find_package(CUDAToolkit REQUIRED)
+    set(CUCIM_GPU_RUNTIME CUDA::cudart_static)
+endif()
 # For Threads::Threads
 find_package(Threads REQUIRED)
 
@@ -74,6 +83,10 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN YES)
 # Set RPATH
 if (NOT APPLE)
     set(CMAKE_INSTALL_RPATH $ORIGIN)
+    if (CUCIM_ENABLE_HIP)
+        # The ROCm libraries in the ROCm wheels, seen from cucim/clara in site-packages
+        list(APPEND CMAKE_INSTALL_RPATH $ORIGIN/../../_rocm_sdk_core/lib)
+    endif()
 endif()
 
 # Set Installation setup
@@ -92,6 +105,12 @@ include(ExternalProject)
 ################################################################################
 # Define dependencies
 ################################################################################
+if (CUCIM_ENABLE_HIP)
+    superbuild_depend(libjpeg-turbo) # libtiff depends on it
+    superbuild_depend(libopenjpeg)
+    superbuild_depend(libtiff)
+    superbuild_depend(libdeflate)
+endif()
 superbuild_depend(catch2)
 superbuild_depend(openslide)
 superbuild_depend(googletest)
@@ -99,7 +118,9 @@ superbuild_depend(googlebenchmark)
 superbuild_depend(cli11)
 superbuild_depend(pugixml)
 superbuild_depend(json)
-superbuild_depend(nvimgcodec)
+if (NOT CUCIM_ENABLE_HIP)
+    superbuild_depend(nvimgcodec)
+endif()
 
 ################################################################################
 # Find cucim package
@@ -125,6 +146,7 @@ find_package(cucim CONFIG REQUIRED
 # Add library: cucim
 ################################################################################
 
+if (NOT CUCIM_ENABLE_HIP)
 message(STATUS "=============================================================")
 message(STATUS "cuslide2 PURE nvImageCodec - Dependencies:")
 message(STATUS "  ✓ nvImageCodec (GPU JPEG/JPEG2000/deflate/LZW decoding)")
@@ -136,6 +158,33 @@ message(STATUS "")
 message(STATUS "NOTE: No codec libraries needed (libjpeg/libtiff/libdeflate)")
 message(STATUS "      All decoding handled by nvImageCodec GPU acceleration!")
 message(STATUS "=============================================================")
+endif()
+
+if (CUCIM_ENABLE_HIP)
+    # ROCm has no nvImageCodec. libtiff, rocJPEG and the CPU codecs of the cuslide plugin take its place.
+    set(CUSLIDE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../cucim.kit.cuslide/src)
+    set(CUSLIDE2_CODEC_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/hip_code_stream.h
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/hip_decoder.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/hip_tiff_parser.cpp
+        ${CUSLIDE_SOURCE_DIR}/cuslide/deflate/deflate.cpp
+        ${CUSLIDE_SOURCE_DIR}/cuslide/jpeg/interleave.hip
+        ${CUSLIDE_SOURCE_DIR}/cuslide/jpeg/jpeg_header.cpp
+        ${CUSLIDE_SOURCE_DIR}/cuslide/jpeg/libjpeg_turbo.cpp
+        ${CUSLIDE_SOURCE_DIR}/cuslide/jpeg/librocjpeg.cpp
+        ${CUSLIDE_SOURCE_DIR}/cuslide/jpeg2k/color_conversion.cpp
+        ${CUSLIDE_SOURCE_DIR}/cuslide/jpeg2k/libopenjpeg.cpp
+        ${CUSLIDE_SOURCE_DIR}/cuslide/lzw/lzw.cpp
+        ${CUSLIDE_SOURCE_DIR}/cuslide/lzw/lzw_libtiff.cpp
+        ${deps-libopenjpeg_SOURCE_DIR}/src/bin/common/color.c)
+    # Ignore warnings in existing source code from libjpeg-turbo
+    set_source_files_properties(${CUSLIDE_SOURCE_DIR}/cuslide/jpeg/libjpeg_turbo.cpp
+        PROPERTIES COMPILE_OPTIONS "-Wno-error")
+else()
+    set(CUSLIDE2_CODEC_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/nvimgcodec_decoder.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/nvimgcodec_tiff_parser.cpp)
+endif()
 
 # Core implementation library (linkable by tests/benchmarks).
 set(CUSLIDE2_CORE_SOURCES
@@ -148,9 +197,8 @@ set(CUSLIDE2_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/tiff/tiff.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/tiff/types.h
     # nvImageCodec decoding and TIFF parsing (GPU-accelerated)
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/nvimgcodec_decoder.cpp
+    ${CUSLIDE2_CODEC_SOURCES}
     ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/nvimgcodec_decoder.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/nvimgcodec_tiff_parser.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/nvimgcodec_tiff_parser.h
     # ThreadBatchDataLoader integration with nvImageCodec
     ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/loader/nvimgcodec_processor.cpp
@@ -200,6 +248,31 @@ target_link_libraries(cuslide2_core
             deps::json
         )
 
+if (CUCIM_ENABLE_HIP)
+    set(WITH_DYNAMIC_NVIMGCODEC OFF)
+    # CUCIM_HAS_NVIMGCODEC enables the callers of the codec interface; src/hip has the nvImageCodec names it uses.
+    target_compile_definitions(cuslide2_core PUBLIC CUCIM_HAS_NVIMGCODEC CUCIM_ENABLE_HIP=1)
+    target_include_directories(cuslide2_core
+        PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/hip
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CUSLIDE_SOURCE_DIR})
+    # HIP functions are declared nodiscard, unlike those of CUDA.
+    target_compile_options(cuslide2_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-result>)
+    # Compress the device code, which a release build repeats for every GPU target.
+    target_compile_options(cuslide2_core PRIVATE $<$<COMPILE_LANGUAGE:HIP>:--offload-compress>)
+    target_link_libraries(cuslide2_core
+        PUBLIC
+            ${CUCIM_GPU_RUNTIME}
+        PRIVATE
+            deps::libtiff
+            deps::libjpeg-turbo
+            deps::libopenjpeg
+            deps::libopenjpeg-lcms2
+            deps::libdeflate
+            rocjpeg::rocjpeg
+    )
+    # The HIP compiler driver adds an RPATH to its own folders, which the installed plugin would keep
+    set_target_properties(${CUCIM_PLUGIN_NAME} PROPERTIES LINKER_LANGUAGE CXX)
+else()
 # nvImageCodec linking: dynamic (runtime) vs static (compile-time)
 option(WITH_DYNAMIC_NVIMGCODEC "Use dynamic loading for nvImageCodec (dlopen at runtime)" ON)
 
@@ -275,6 +348,7 @@ else()
                 CUDA::nvjpeg
                 CUDA::cudart_static
         )
+endif()
 endif()
 
 target_include_directories(cuslide2_core
