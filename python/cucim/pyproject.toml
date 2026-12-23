@@ -197,7 +197,8 @@ order-by-type = true
 skip = "build*,dist,.cache,html,_build,_deps,3rdparty/*,_static,generated,latex,.git,*.ipynb,test_data/input/LICENSE-3rdparty,jitify_testing"
 # ignore-regex = ""
 # minize/shrinked: upstream typos in vendored nvImageCodec headers
-ignore-words-list = "ans,coo,boun,bu,bui,gool,hart,lond,manuel,nd,paeth,unser,wronly,thirdparty,burnin,tge,minize,shrinked"
+# renderd: the device files /dev/dri/renderD*
+ignore-words-list = "ans,coo,boun,bu,bui,gool,hart,lond,manuel,nd,paeth,unser,wronly,thirdparty,burnin,tge,minize,shrinked,renderd"
 quiet-level = 3
 
 # to undo: ./test_data/input/LICENSE-3rdparty
