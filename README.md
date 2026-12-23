@@ -113,7 +113,7 @@ cuCIM can be built for AMD GPUs with HIP, for Linux on x86_64 with Python 3.12 o
 - JPEG tiles that the GPU's decoder does not support, such as progressive JPEG or very small tiles, are decoded on the CPU and then copied to the GPU. cuCIM prints a warning with the reason.
 - With ROCm 10.2, `import cucim` sets the environment variable `LIBVA_DRIVER_NAME` to `librocm_sysdeps_gallium` if it is not set and rocJPEG needs it to find its VA-API driver. The variable applies to the whole process and the processes it starts, so other software in them that decodes video through the system's VA-API driver may not find that driver. If you set the variable yourself, cuCIM keeps your value, and with a different driver name reading JPEG tiles with `device="cuda"` raises an error.
 - rocJPEG takes its input from host memory, so JPEG tiles are not read with GPUDirect Storage. `cucim.clara.filesystem` uses hipFile, the ROCm counterpart of cuFile.
-- The `cuslide2` plugin described below needs nvImageCodec and is not available.
+- This describes the default `cuslide` plugin. The opt-in `cuslide2` plugin also reads other images with `device="cuda"`, see [cuslide2 on AMD GPUs](#cuslide2-on-amd-gpus).
 
 ### Notebooks
 
@@ -173,6 +173,22 @@ and TIFF files, in addition to nvJPEG for JPEG.
 - **Conda:** The `libcucim` package includes cuslide2 and depends on the
   nvImageCodec and codec libraries. The plugin loads them from the active
   Conda environment's `lib` directory without setting `LD_LIBRARY_PATH`.
+
+### cuslide2 on AMD GPUs
+
+ROCm has no counterpart of nvImageCodec. In a [ROCm build](#amd-gpus-rocm), cuslide2 reads the TIFF structure with libtiff and decodes with rocJPEG and the CPU codecs of the `cuslide` plugin. It needs no further packages and is enabled in the same way.
+
+| Compression | `device="cpu"` | `device="cuda"` |
+|---|---|---|
+| JPEG tiles with three interleaved channels | CPU (libjpeg-turbo) | GPU (rocJPEG) |
+| Other JPEG tiles, JPEG strips | CPU (libjpeg-turbo) | CPU, then copied to the GPU |
+| JPEG 2000 (33003, 33005, 34712) | CPU (OpenJPEG) | CPU, then copied to the GPU |
+| LZW, Deflate, none | CPU | CPU, then copied to the GPU |
+
+- On NVIDIA GPUs, nvImageCodec can decode JPEG 2000, LZW and Deflate on the GPU. Here these are CPU-decoded, so expect the speed of the CPU. cuCIM prints a warning once for each kind of image that is decoded on the CPU for `device="cuda"`.
+- JPEG tiles that the GPU's decoder does not support are decoded on the CPU, as in the `cuslide` plugin.
+- Images can have tiles or strips and 8 or 16 bits per sample. JPEG 2000 needs three interleaved 8-bit channels. Color palettes and other compression schemes, such as PackBits, WebP and Zstandard, raise an error.
+- `CUCIM_MAX_DECODER_THREADS` sets the number of CPU threads for a read. The default is a quarter of the hardware threads, but at most 8.
 
 ### Test Scripts
 
