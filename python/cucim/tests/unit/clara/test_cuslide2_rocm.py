@@ -415,6 +415,7 @@ def _overwrite_first_tile(path, offset=None, count=None):
         ("jpeg_outside", "outside the file"),
         ("jpeg_corrupt", "corrupt"),
         ("jpeg_wrong_size", "JPEG tile 0"),
+        ("jpeg2000_wrong_size", "JPEG 2000 tile 0"),
         ("lzw_corrupt", "Failed to decode TIFF tile 0"),
     ],
 )
@@ -428,6 +429,8 @@ def test_bad_files_raise(tmp_path, case, message):
         _tiled(image[..., 0], path, photometric="palette", colormap=colormap)
     elif case.startswith("lzw"):
         _tiled(image, path, compression="lzw")
+    elif case.startswith("jpeg2000"):
+        _tiled(image, path, compression=33005)
     else:
         _jpeg(image, path, "444")
     if case.endswith("outside"):
@@ -436,8 +439,13 @@ def test_bad_files_raise(tmp_path, case, message):
         _overwrite_first_tile(path, count=100)
     elif case == "lzw_corrupt":
         _overwrite_first_tile(path, count=40)
-    elif case == "jpeg_wrong_size":
-        stream = _encode_jpeg(image[:64, :64], "444")
+    elif case.endswith("wrong_size"):
+        if case.startswith("jpeg2000"):
+            stream = imagecodecs.jpeg2k_encode(
+                image[:64, :64], codecformat="J2K"
+            )
+        else:
+            stream = _encode_jpeg(image[:64, :64], "444")
         size = path.stat().st_size
         with open(path, "ab") as file:
             file.write(stream)

@@ -247,7 +247,8 @@ static void parallel_for(size_t count, const Function& function)
 
 /// Undoes byte order and horizontal differencing.
 template <typename T>
-static void restore_samples(uint8_t* data, size_t width, size_t height, size_t channels, bool swap_bytes, bool differenced)
+static void restore_samples(
+    uint8_t* data, size_t width, size_t height, size_t channels, bool swap_bytes, bool differenced)
 {
     for (size_t row = 0; row < height; ++row)
     {
@@ -256,7 +257,8 @@ static void restore_samples(uint8_t* data, size_t width, size_t height, size_t c
         {
             if (swap_bytes)
             {
-                std::transform(samples, samples + width * channels, samples, [](T value) { return __builtin_bswap16(value); });
+                std::transform(samples, samples + width * channels, samples,
+                               [](T value) { return __builtin_bswap16(value); });
             }
         }
         if (differenced)
@@ -280,8 +282,8 @@ static void decode_jpeg_tile(const nvimgcodecCodeStream& stream,
         stream.jpeg_tables.data(), stream.jpeg_tables.size(), data.data(), data.size());
     const cuslide::jpeg::JpegHeader header = cuslide::jpeg::parse_jpeg_header(jpeg.data(), jpeg.size());
     // The last strip may be shorter than the others.
-    if (!header.valid || header.width != stream.tile_width || header.height < rows || header.height > stream.tile_height ||
-        header.num_components != static_cast<int>(channels))
+    if (!header.valid || header.width != stream.tile_width || header.height < rows ||
+        header.height > stream.tile_height || header.num_components != static_cast<int>(channels))
     {
         throw std::runtime_error(std::format("JPEG tile {} is corrupt", index));
     }
@@ -303,6 +305,25 @@ static void decode_jpeg_tile(const nvimgcodecCodeStream& stream,
     {
         raster[i] = rgb[i * 3];
     }
+}
+
+/// Checks the size of a JPEG 2000 codestream, which decode_libopenjpeg() does not compare with the tile.
+static bool has_jpeg2000_size(const std::vector<uint8_t>& data,
+                              uint32_t width,
+                              uint32_t min_height,
+                              uint32_t max_height)
+{
+    // The size segment always comes first: two markers, length, capabilities, then the end and the start of the image.
+    if (data.size() < 24 || data[0] != 0xFF || data[1] != 0x4F || data[2] != 0xFF || data[3] != 0x51)
+    {
+        return false;
+    }
+    auto read = [&data](size_t position) {
+        return static_cast<uint32_t>(data[position]) << 24 | data[position + 1] << 16 | data[position + 2] << 8 |
+               data[position + 3];
+    };
+    const uint32_t height = read(12) - read(20);
+    return read(8) - read(16) == width && height >= min_height && height <= max_height;
 }
 
 /// Tells whether a JPEG 2000 codestream uses the multiple component transform. Its components are RGB then.
@@ -365,9 +386,14 @@ static void decode_tile_on_cpu(const nvimgcodecCodeStream& stream, uint32_t inde
     case kCompressionAperioYCbCr:
     case kCompressionAperioRGB:
     case kCompressionJpeg2000: {
-        const bool is_ycbcr = (stream.compression == kCompressionAperioYCbCr ||
-                               (stream.compression == kCompressionJpeg2000 && stream.photometric == kPhotometricYCbCr)) &&
-                              !has_component_transform(data);
+        if (!has_jpeg2000_size(data, stream.tile_width, rows, stream.tile_height))
+        {
+            throw std::runtime_error(std::format("JPEG 2000 tile {} is corrupt", index));
+        }
+        const bool is_marked_ycbcr =
+            stream.compression == kCompressionAperioYCbCr ||
+            (stream.compression == kCompressionJpeg2000 && stream.photometric == kPhotometricYCbCr);
+        const bool is_ycbcr = is_marked_ycbcr && !has_component_transform(data);
         cuslide::jpeg2k::decode_libopenjpeg(
             -1, data.data(), 0, data.size(), &output, raster.size(), cpu,
             is_ycbcr ? cuslide::jpeg2k::ColorSpace::kSYCC : cuslide::jpeg2k::ColorSpace::kRGB);
@@ -466,7 +492,11 @@ static std::string get_cpu_reason(const nvimgcodecCodeStream& stream)
         {
             return "JPEG strips";
         }
-        return stream.samples_per_pixel == 3 && !stream.is_planar ? "" : "JPEG tiles without three interleaved channels";
+        if (stream.is_planar || stream.samples_per_pixel != 3)
+        {
+            return "JPEG tiles without three interleaved channels";
+        }
+        return {};
     case kCompressionAperioYCbCr:
     case kCompressionAperioRGB:
     case kCompressionJpeg2000:
@@ -799,15 +829,15 @@ BatchDecodeState schedule_batch_decode(const IfdInfo& ifd_info,
     {
         check_hip(hipGetDevice(&device), "getting the current device");
     }
-    state.impl->future =
-        std::async(std::launch::async, [&stream, targets = std::move(targets), use_device_memory, device, cuda_stream]() {
-            if (use_device_memory)
-            {
-                // Each thread has its own current device.
-                check_hip(hipSetDevice(device), "setting the device");
-            }
-            decode_regions(stream, targets, use_device_memory, cuda_stream);
-        });
+    auto decode = [&stream, targets = std::move(targets), use_device_memory, device, cuda_stream]() {
+        if (use_device_memory)
+        {
+            // Each thread has its own current device.
+            check_hip(hipSetDevice(device), "setting the device");
+        }
+        decode_regions(stream, targets, use_device_memory, cuda_stream);
+    };
+    state.impl->future = std::async(std::launch::async, std::move(decode));
     return state;
 }
 

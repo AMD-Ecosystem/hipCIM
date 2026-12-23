@@ -174,7 +174,9 @@ static void read_vendor_metadata(::TIFF* tif, IfdInfo& ifd_info)
 }
 
 /// Returns why the decoder cannot read the pixels, or an empty string if it can.
-static std::string get_unsupported_reason(const nvimgcodecCodeStream& stream, uint16_t bits_per_sample, uint16_t fill_order)
+static std::string get_unsupported_reason(const nvimgcodecCodeStream& stream,
+                                          uint16_t bits_per_sample,
+                                          uint16_t fill_order)
 {
     if (bits_per_sample != 8 && bits_per_sample != 16)
     {
