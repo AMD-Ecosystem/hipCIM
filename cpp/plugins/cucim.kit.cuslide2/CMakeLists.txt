@@ -167,7 +167,6 @@ if (CUCIM_ENABLE_HIP)
         ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/hip_code_stream.h
         ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/hip_decoder.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/cuslide/nvimgcodec/hip_tiff_parser.cpp
-        ${CUSLIDE_SOURCE_DIR}/cuslide/deflate/deflate.cpp
         ${CUSLIDE_SOURCE_DIR}/cuslide/jpeg/interleave.hip
         ${CUSLIDE_SOURCE_DIR}/cuslide/jpeg/jpeg_header.cpp
         ${CUSLIDE_SOURCE_DIR}/cuslide/jpeg/libjpeg_turbo.cpp

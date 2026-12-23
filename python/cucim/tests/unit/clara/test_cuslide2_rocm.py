@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -443,6 +444,7 @@ def _encode_jpeg2000(pixels, **kwargs):
         ("jpeg2000_12_bit", "JPEG 2000 tile 0"),
         ("lzw_corrupt", "Failed to decode TIFF tile 0"),
         ("lzw_short", "Failed to decode TIFF tile 0"),
+        ("deflate_short", "Failed to decode TIFF tile 0"),
         ("lzw_huge_tile", "Tile size exceeds maximum allowed"),
         ("huge_strip", "Raster size exceeds maximum allowed"),
     ],
@@ -459,6 +461,8 @@ def test_bad_files_raise(tmp_path, case, message):
         _strips(image, path, compression="lzw")
     elif case.startswith("lzw"):
         _tiled(image, path, compression="lzw")
+    elif case.startswith("deflate"):
+        _tiled(image, path, compression="adobe_deflate")
     elif case.startswith("jpeg2000"):
         _tiled(image, path, compression=33005)
     else:
@@ -473,6 +477,9 @@ def test_bad_files_raise(tmp_path, case, message):
         # Without the last 64 bytes and the end code. The bytes behind the data
         # must not complete the tile, and zeros would: they are valid codes.
         _replace_first_tile(path, _encode_lzw(bytes(TILE * TILE * 3))[:-74])
+    elif case == "deflate_short":
+        tile = image[:TILE, :TILE].tobytes()
+        _replace_first_tile(path, zlib.compress(tile[:-1]))
     elif case.endswith(("huge_tile", "huge_strip")):
         # 6 GB for a tile, 19 GB for a strip
         tag, value = ("TileWidth", 16_000_000)

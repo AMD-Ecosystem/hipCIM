@@ -27,13 +27,13 @@
 #include <cucim/util/checked_math.h>
 #include <cucim/util/print.h>
 
-#include "cuslide/deflate/deflate.h"
 #include "cuslide/jpeg/jpeg_header.h"
 #include "cuslide/jpeg/libjpeg_turbo.h"
 #include "cuslide/jpeg/librocjpeg.h"
 #include "cuslide/jpeg2k/libopenjpeg.h"
 #include "cuslide/lzw/lzw.h"
 #include "hip_code_stream.h"
+#include "libdeflate.h"
 #include "nvimgcodec_tiff_parser.h"
 
 namespace cuslide2::nvimgcodec
@@ -357,6 +357,18 @@ static bool has_component_transform(const std::vector<uint8_t>& data)
     return false;
 }
 
+/// Decodes a Deflate tile. Fails below `min_size` bytes, which decode_deflate() of cuslide does not check.
+static bool decode_deflate_tile(const std::vector<uint8_t>& data, size_t min_size, std::vector<uint8_t>& raster)
+{
+    const std::unique_ptr<libdeflate_decompressor, decltype(&libdeflate_free_decompressor)> decompressor(
+        libdeflate_alloc_decompressor(), &libdeflate_free_decompressor);
+    size_t size = 0;
+    return decompressor &&
+           libdeflate_zlib_decompress(decompressor.get(), data.data(), data.size(), raster.data(), raster.size(),
+                                      &size) == LIBDEFLATE_SUCCESS &&
+           size >= min_size;
+}
+
 /// Decodes a tile, or one channel of it if the channels are stored separately, into `raster`.
 static void decode_tile_on_cpu(const nvimgcodecCodeStream& stream, uint32_t index, std::vector<uint8_t>& raster)
 {
@@ -427,7 +439,7 @@ static void decode_tile_on_cpu(const nvimgcodecCodeStream& stream, uint32_t inde
     case kCompressionAdobeDeflate:
     case kCompressionDeflate:
         // Some writers fill up the last strip, so allow the full size.
-        cuslide::deflate::decode_deflate(-1, data.data(), 0, data.size(), &output, raster.size(), cpu);
+        is_decoded = decode_deflate_tile(data, stored_size, raster);
         break;
     case kCompressionNone:
         is_decoded = data.size() >= stored_size;
