@@ -1,0 +1,159 @@
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+"""Tests for JPEG tiles that cuslide decodes with rocJPEG (HIP builds)."""
+
+import numpy as np
+import pytest
+
+from ...util.io import open_image_cucim
+
+cp = pytest.importorskip("cupy")
+imagecodecs = pytest.importorskip("imagecodecs")
+tifffile = pytest.importorskip("tifffile")
+
+if not cp.cuda.runtime.is_hip:
+    pytest.skip("rocJPEG is used on ROCm only", allow_module_level=True)
+
+SIZE = 1024
+SUBSAMPLING = {"444": (1, 1), "422": (2, 1), "420": (2, 2)}
+
+# The inverse DCT and the color conversion of rocJPEG and libjpeg-turbo round
+# differently, which gives differences of up to 3. With 4:2:2 and 4:2:0 the
+# decoders also upsample chroma differently: libjpeg-turbo interpolates and
+# rocJPEG repeats the samples. At a sharp color edge that can exceed 100, so the
+# test image has sharp luma, but chroma that changes slowly.
+MAX_DIFFERENCE = {"rgb": 3, "444": 3, "422": 4, "420": 4}
+MAX_MEAN_DIFFERENCE = 0.1
+
+
+def _make_image(size):
+    """Gray noise on top of slow color gradients; every tile is different."""
+    y, x = np.mgrid[:size, :size] / size
+    gradients = np.stack([x, y, 1 - (x + y) / 2], axis=-1)
+    noise = np.random.default_rng(0).integers(-40, 40, (size, size, 1))
+    return (64 + 128 * gradients + noise).astype(np.uint8)
+
+
+def _split_jpeg(stream):
+    """Move the DQT and DHT segments of a JPEG stream to a tables stream."""
+    tables, rest = b"\xff\xd8", b"\xff\xd8"
+    position = 2
+    while stream[position + 1] != 0xDA:  # SOS
+        end = position + 2
+        end += int.from_bytes(stream[end : end + 2], "big")
+        segment = stream[position:end]
+        if segment[1] in (0xDB, 0xC4):
+            tables += segment
+        else:
+            rest += segment
+        position = end
+    return tables + b"\xff\xd9", rest + stream[position:]
+
+
+def _encode_tiles(image, tile, color):
+    """Encode RGB pixels; partial tiles are padded with their edge pixels."""
+    is_rgb = color == "rgb"
+    padding = [(0, -length % tile) for length in image.shape[:2]] + [(0, 0)]
+    image = np.pad(image, padding, mode="edge")
+    for y in range(0, image.shape[0], tile):
+        for x in range(0, image.shape[1], tile):
+            yield imagecodecs.jpeg8_encode(
+                image[y : y + tile, x : x + tile],
+                level=90,
+                colorspace="RGB",
+                outcolorspace="RGB" if is_rgb else "YCBCR",
+                subsampling="444" if is_rgb else color,
+            )
+
+
+def _write_tiff(path, image, tile, color, shared_tables=False):
+    streams = list(_encode_tiles(image, tile, color))
+    extratags = []
+    if shared_tables:
+        tables, streams = zip(*map(_split_jpeg, streams), strict=True)
+        assert len(set(tables)) == 1
+        extratags = [(347, 7, len(tables[0]), tables[0], True)]
+    photometric = "rgb" if color == "rgb" else "ycbcr"
+    tifffile.imwrite(
+        path,
+        iter(streams),
+        shape=image.shape,
+        dtype=image.dtype,
+        tile=(tile, tile),
+        photometric=photometric,
+        compression="jpeg",
+        compressionargs={"outcolorspace": photometric},  # sets the tag
+        subsampling=SUBSAMPLING.get(color, (1, 1)),
+        extratags=extratags,
+    )
+    with tifffile.TiffFile(path) as tiff:
+        page = tiff.pages[0]
+        assert page.photometric.name.lower() == photometric
+        assert page.jpegtables == (tables[0] if shared_tables else None)
+    return str(path)
+
+
+def _to_numpy(region):
+    if hasattr(region, "__cuda_array_interface__"):
+        return cp.asnumpy(cp.asarray(region))
+    return np.array(region)
+
+
+def _read_both(path):
+    """Read the whole image, then patches that cross tile borders."""
+    results = []
+    with open_image_cucim(path) as img:
+        width, height = img.size("XY")
+        size = min(200, width // 2)
+        locations = [
+            (int(x), int(y))
+            for x, y in np.random.default_rng(1).integers(
+                0, min(width, height) - size, (20, 2)
+            )
+        ]
+        for device in ("cpu", "cuda"):
+            whole = img.read_region(
+                (0, 0), (width, height), device=device, num_workers=4
+            )
+            batches = img.read_region(
+                locations,
+                (size, size),
+                batch_size=5,
+                num_workers=4,
+                device=device,
+            )
+            results.append(
+                [_to_numpy(whole)] + [_to_numpy(batch) for batch in batches]
+            )
+    assert [a.shape for a in results[0]] == [a.shape for a in results[1]]
+    return results
+
+
+def _assert_close(path, color):
+    for expected, actual in zip(*_read_both(path), strict=True):
+        difference = np.abs(expected.astype(int) - actual.astype(int))
+        assert difference.max() <= MAX_DIFFERENCE[color]
+        assert difference.mean() <= MAX_MEAN_DIFFERENCE
+
+
+@pytest.mark.parametrize("tile", [240, 256])
+@pytest.mark.parametrize("color", ["rgb", "444", "422", "420"])
+def test_gpu_pixels_match_cpu(tmp_path, color, tile):
+    path = _write_tiff(tmp_path / "x.tif", _make_image(SIZE), tile, color)
+    _assert_close(path, color)
+
+
+@pytest.mark.parametrize("color", ["rgb", "420"])
+def test_gpu_pixels_match_cpu_with_shared_tables(tmp_path, color):
+    path = _write_tiff(
+        tmp_path / "x.tif", _make_image(SIZE), 256, color, shared_tables=True
+    )
+    _assert_close(path, color)
+
+
+def test_small_tiles_are_decoded_on_cpu(tmp_path):
+    # The hardware decodes images of at least 64x64 pixels.
+    path = _write_tiff(tmp_path / "x.tif", _make_image(480), 48, "420")
+    for expected, actual in zip(*_read_both(path), strict=True):
+        np.testing.assert_array_equal(actual, expected)
