@@ -376,6 +376,31 @@ def test_cpu_decoding_is_reported_once(pixels):
         assert messages.count(f"{tiles} are decoded on the CPU") == 1
 
 
+# rocJPEG is asked directly, so that the test does not depend on cuCIM's answer.
+_DECODER_SCRIPT = """
+import ctypes
+from cucim import CuImage
+
+rocjpeg = ctypes.CDLL("librocjpeg.so.1")
+handle = ctypes.c_void_p()
+print("status:", rocjpeg.rocJpegCreate(0, 0, ctypes.byref(handle)))
+"""
+
+
+def test_jpeg_tiles_are_decoded_on_the_gpu(pixels):
+    process = subprocess.run(
+        [sys.executable, "-c", _DECODER_SCRIPT],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert "status:" in process.stdout, process.stderr[-4000:]
+    if "status: 0" not in process.stdout:
+        pytest.skip("the GPU has no JPEG decoder")
+    messages = pixels[3]
+    assert "JPEG tiles are decoded on the CPU" not in messages, messages
+
+
 _ERROR_SCRIPT = """
 import sys
 from cucim import CuImage
