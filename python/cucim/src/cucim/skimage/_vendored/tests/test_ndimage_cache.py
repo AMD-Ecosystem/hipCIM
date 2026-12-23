@@ -60,13 +60,20 @@ def test_cache_cleanup_rotates_past_pending_allocation(monkeypatch):
 
 @pytest.fixture
 def delay_kernel():
+    options = ()
+    if cp.cuda.runtime.is_hip:
+        # CuPy has no name for hipDeviceAttributeWallClockRate (in kHz).
+        clock_khz = cp.cuda.runtime.deviceGetAttribute(
+            10017, cp.cuda.Device().id
+        )
+        options = (f"-DWALL_CLOCK_KHZ={clock_khz}ull",)
     delay = cp.RawKernel(
         r"""
         extern "C" __global__ void delay(unsigned long long ns) {
 #ifdef __HIP__
-            // The constant-rate clock counts at 100 MHz (10 ns per tick).
+            const unsigned long long ticks = ns / 1000 * WALL_CLOCK_KHZ / 1000;
             unsigned long long start = wall_clock64();
-            while ((wall_clock64() - start) * 10 < ns) {
+            while (wall_clock64() - start < ticks) {
             }
 #else
             unsigned long long start, now;
@@ -78,6 +85,7 @@ def delay_kernel():
         }
         """,
         "delay",
+        options=options,
     )
     delay((1,), (1,), (np.uint64(0),))
     return delay
