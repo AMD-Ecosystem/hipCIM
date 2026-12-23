@@ -317,7 +317,9 @@ CuFileDriverInitializer::CuFileDriverInitializer()
         }
         else
         {
-            // hipFile up to 0.6 does not implement this call
+#if !CUCIM_ENABLE_HIP // hipFile up to 0.6 does not implement this call
+            cucim::print(stderr, "cuFileDriverGetProperties() failed!\n");
+#endif
             max_device_cache_size_ = DEFAULT_MAX_CACHE_SIZE;
             max_host_cache_size_ = DEFAULT_MAX_CACHE_SIZE;
         }
