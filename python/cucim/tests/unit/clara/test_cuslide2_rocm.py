@@ -406,6 +406,19 @@ def _overwrite_first_tile(path, offset=None, count=None):
                 tag.overwrite([value, *tag.value[1:]])
 
 
+def _replace_first_tile(path, stream):
+    offset = path.stat().st_size
+    with open(path, "ab") as file:
+        file.write(stream)
+    _overwrite_first_tile(path, offset=offset, count=len(stream))
+
+
+def _encode_jpeg2000(pixels, **kwargs):
+    return imagecodecs.jpeg2k_encode(
+        pixels, level=0, mct=False, codecformat="J2K", **kwargs
+    )
+
+
 @pytest.mark.parametrize(
     "case, message",
     [
@@ -416,6 +429,8 @@ def _overwrite_first_tile(path, offset=None, count=None):
         ("jpeg_corrupt", "corrupt"),
         ("jpeg_wrong_size", "JPEG tile 0"),
         ("jpeg2000_wrong_size", "JPEG 2000 tile 0"),
+        ("jpeg2000_subsampled", "JPEG 2000 tile 0"),
+        ("jpeg2000_12_bit", "JPEG 2000 tile 0"),
         ("lzw_corrupt", "Failed to decode TIFF tile 0"),
         ("lzw_huge_tile", "Tile size exceeds maximum allowed"),
         ("huge_strip", "Raster size exceeds maximum allowed"),
@@ -452,15 +467,20 @@ def test_bad_files_raise(tmp_path, case, message):
             tif.pages[0].tags[tag].overwrite(value)
     elif case.endswith("wrong_size"):
         if case.startswith("jpeg2000"):
-            stream = imagecodecs.jpeg2k_encode(
-                image[:64, :64], codecformat="J2K"
-            )
+            stream = _encode_jpeg2000(image[:64, :64])
         else:
             stream = _encode_jpeg(image[:64, :64], "444")
-        size = path.stat().st_size
-        with open(path, "ab") as file:
-            file.write(stream)
-        _overwrite_first_tile(path, offset=size, count=len(stream))
+        _replace_first_tile(path, stream)
+    elif case == "jpeg2000_subsampled":
+        # All samples are the zero level, so the coded data is the same for
+        # every size of the components. The size is only in the header.
+        gray = np.full((TILE, TILE, 3), 128, np.uint8)
+        stream = bytearray(_encode_jpeg2000(gray))
+        stream[46:48] = stream[49:51] = b"\2\2"
+        _replace_first_tile(path, stream)
+    elif case == "jpeg2000_12_bit":
+        tile = _make_image(dtype=np.uint16)[:TILE, :TILE] >> 4
+        _replace_first_tile(path, _encode_jpeg2000(tile, bitspersample=12))
 
     process = subprocess.run(
         [sys.executable, "-c", _ERROR_SCRIPT, str(path)],

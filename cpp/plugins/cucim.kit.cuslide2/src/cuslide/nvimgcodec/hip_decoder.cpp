@@ -307,14 +307,14 @@ static void decode_jpeg_tile(const nvimgcodecCodeStream& stream,
     }
 }
 
-/// Checks the size of a JPEG 2000 codestream, which decode_libopenjpeg() does not compare with the tile.
-static bool has_jpeg2000_size(const std::vector<uint8_t>& data,
-                              uint32_t width,
-                              uint32_t min_height,
-                              uint32_t max_height)
+/// Checks what decode_libopenjpeg() takes for granted: a codestream with the size of the tile, 8-bit samples and, if
+/// they are not converted from YCbCr, components of equal size.
+static bool is_jpeg2000_valid(
+    const std::vector<uint8_t>& data, uint32_t width, uint32_t min_height, uint32_t max_height, bool is_ycbcr)
 {
     // The size segment always comes first: two markers, length, capabilities, then the end and the start of the image.
-    if (data.size() < 24 || data[0] != 0xFF || data[1] != 0x4F || data[2] != 0xFF || data[3] != 0x51)
+    // The number of components is at 40, and each has a precision and the distances between its samples in x and y.
+    if (data.size() < 51 || data[0] != 0xFF || data[1] != 0x4F || data[2] != 0xFF || data[3] != 0x51)
     {
         return false;
     }
@@ -323,7 +323,20 @@ static bool has_jpeg2000_size(const std::vector<uint8_t>& data,
                data[position + 3];
     };
     const uint32_t height = read(12) - read(20);
-    return read(8) - read(16) == width && height >= min_height && height <= max_height;
+    if (read(8) - read(16) != width || height < min_height || height > max_height || data[40] != 0 || data[41] != 3)
+    {
+        return false;
+    }
+    for (size_t position = 42; position < 51; position += 3)
+    {
+        constexpr uint8_t kUnsigned8Bit = 7;
+        const bool is_subsampled = data[position + 1] != 1 || data[position + 2] != 1;
+        if (data[position] != kUnsigned8Bit || (is_subsampled && !is_ycbcr))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 /// Tells whether a JPEG 2000 codestream uses the multiple component transform. Its components are RGB then.
@@ -390,14 +403,14 @@ static void decode_tile_on_cpu(const nvimgcodecCodeStream& stream, uint32_t inde
     case kCompressionAperioYCbCr:
     case kCompressionAperioRGB:
     case kCompressionJpeg2000: {
-        if (!has_jpeg2000_size(data, stream.tile_width, rows, stream.tile_height))
-        {
-            throw std::runtime_error(std::format("JPEG 2000 tile {} is corrupt", index));
-        }
         const bool is_marked_ycbcr =
             stream.compression == kCompressionAperioYCbCr ||
             (stream.compression == kCompressionJpeg2000 && stream.photometric == kPhotometricYCbCr);
         const bool is_ycbcr = is_marked_ycbcr && !has_component_transform(data);
+        if (!is_jpeg2000_valid(data, stream.tile_width, rows, stream.tile_height, is_ycbcr))
+        {
+            throw std::runtime_error(std::format("JPEG 2000 tile {} is corrupt", index));
+        }
         cuslide::jpeg2k::decode_libopenjpeg(
             -1, data.data(), 0, data.size(), &output, raster.size(), cpu,
             is_ycbcr ? cuslide::jpeg2k::ColorSpace::kSYCC : cuslide::jpeg2k::ColorSpace::kRGB);
