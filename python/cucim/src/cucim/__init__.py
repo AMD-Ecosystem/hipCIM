@@ -66,7 +66,8 @@ if _is_cupy_available:
 
 def _setup_rocm():
     """Prepare the ROCm Python packages for a cuCIM built for AMD GPUs."""
-    if not (Path(__file__).parent / "clara" / "rocm_version.txt").is_file():
+    version_file = Path(__file__).parent / "clara" / "rocm_version.txt"
+    if not version_file.is_file():
         return
     try:
         import rocm_sdk
@@ -76,11 +77,16 @@ def _setup_rocm():
             "amdhip64", "rocjpeg", "hipfile", rtld_global=False
         )
         (rocjpeg,) = rocm_sdk.find_libraries("rocjpeg")
-    except (ImportError, OSError):
-        return  # not the ROCm Python packages; the loader's search path applies
+    except Exception:
+        # Not the ROCm Python packages, or an incomplete installation, for which
+        # rocm_sdk raises various errors. The loader's search path applies.
+        return
 
     # rocJPEG decodes through VA-API, which looks for radeonsi_drv_video.so.
-    # The runtime packages have that driver under another name only.
+    # The runtime packages of ROCm 10.2 have that driver under another name
+    # only; later versions find it.
+    if version_file.read_text().split(".")[:2] != ["10", "2"]:
+        return
     drivers = rocjpeg.parent / "rocm_sysdeps" / "lib"
     name = "librocm_sysdeps_gallium"
     if (
