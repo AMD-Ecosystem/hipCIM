@@ -7,16 +7,18 @@
 #include "cucim/dynlib/helper.h"
 #include "cucim/util/platform.h"
 
+// IMPORT_FUNCTION stringizes its own argument: cufile.h defines some of these names as macros for versioned
+// symbols, and passing the name through another macro would expand them.
 #if CUCIM_ENABLE_HIP
 // hipFile's functions have the same signatures and names that start with hipFile instead of cuFile.
 #    define CUFILE_LIBRARY "libhipfile.so.0"
-#    define CUFILE_SYMBOL(name) (std::string("hipFile") + (#name + sizeof("cuFile") - 1)).c_str()
+#    define IMPORT_FUNCTION(handle, name)                                                                              \
+        impl_##name = cucim::dynlib::get_library_symbol<t_##name>(                                                     \
+            handle, (std::string("hipFile") + (#name + sizeof("cuFile") - 1)).c_str());
 #else
 #    define CUFILE_LIBRARY "libcufile.so.0"
-#    define CUFILE_SYMBOL(name) #name
+#    define IMPORT_FUNCTION(handle, name) impl_##name = cucim::dynlib::get_library_symbol<t_##name>(handle, #name);
 #endif
-#define IMPORT_FUNCTION(handle, name)                                                                                  \
-    impl_##name = cucim::dynlib::get_library_symbol<t_##name>(handle, CUFILE_SYMBOL(name));
 
 typedef CUfileError_t (*t_cuFileHandleRegister)(CUfileHandle_t* fh, CUfileDescr_t* descr);
 typedef void (*t_cuFileHandleDeregister)(CUfileHandle_t fh);
