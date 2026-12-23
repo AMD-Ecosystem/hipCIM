@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "cucim/macros/defines.h"
+
 #include <dlfcn.h>
 
 #include <string>
