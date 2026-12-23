@@ -392,7 +392,7 @@ for device in ("cpu", "cuda"):
                 if arguments:
                     list(region)
                 print("decoded")
-            except RuntimeError as error:
+            except (RuntimeError, OverflowError) as error:
                 print("error:", str(error).replace("\\n", " "))
 print("done")
 """
@@ -417,6 +417,8 @@ def _overwrite_first_tile(path, offset=None, count=None):
         ("jpeg_wrong_size", "JPEG tile 0"),
         ("jpeg2000_wrong_size", "JPEG 2000 tile 0"),
         ("lzw_corrupt", "Failed to decode TIFF tile 0"),
+        ("lzw_huge_tile", "Tile size exceeds maximum allowed"),
+        ("huge_strip", "Raster size exceeds maximum allowed"),
     ],
 )
 def test_bad_files_raise(tmp_path, case, message):
@@ -427,6 +429,8 @@ def test_bad_files_raise(tmp_path, case, message):
     elif case == "palette":
         colormap = np.zeros((3, 256), np.uint16)
         _tiled(image[..., 0], path, photometric="palette", colormap=colormap)
+    elif case == "huge_strip":
+        _strips(image, path, compression="lzw")
     elif case.startswith("lzw"):
         _tiled(image, path, compression="lzw")
     elif case.startswith("jpeg2000"):
@@ -439,6 +443,13 @@ def test_bad_files_raise(tmp_path, case, message):
         _overwrite_first_tile(path, count=100)
     elif case == "lzw_corrupt":
         _overwrite_first_tile(path, count=40)
+    elif case.endswith(("huge_tile", "huge_strip")):
+        # 6 GB for a tile, 19 GB for a strip
+        tag, value = ("TileWidth", 16_000_000)
+        if case == "huge_strip":
+            tag, value = ("ImageWidth", 100_000_000)
+        with tifffile.TiffFile(path, mode="r+") as tif:
+            tif.pages[0].tags[tag].overwrite(value)
     elif case.endswith("wrong_size"):
         if case.startswith("jpeg2000"):
             stream = imagecodecs.jpeg2k_encode(

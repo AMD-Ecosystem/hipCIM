@@ -356,7 +356,11 @@ static void decode_tile_on_cpu(const nvimgcodecCodeStream& stream, uint32_t inde
     const size_t stored_size = rows * row_size;
 
     check_tile_range(stream, index);
-    raster.assign(cucim::util::checked_mul3(stream.tile_width, stream.tile_height, channels * stream.bytes_per_sample),
+    // The sizes come from the file, so they can be anything. A valid strip can be as large as the image.
+    const size_t sample_size = channels * stream.bytes_per_sample;
+    raster.assign(stream.is_tiled ?
+                      cucim::util::checked_tile_size(stream.tile_width, stream.tile_height, sample_size) :
+                      cucim::util::checked_raster_size(stream.tile_width, stream.tile_height, sample_size),
                   stream.background);
     if (stream.byte_counts[index] == 0)
     {
