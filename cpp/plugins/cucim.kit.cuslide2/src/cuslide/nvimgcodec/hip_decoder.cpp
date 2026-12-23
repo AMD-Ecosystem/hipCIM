@@ -53,6 +53,8 @@ constexpr uint16_t kPhotometricYCbCr = 6;
 
 constexpr uint32_t kMaxTilesPerGroup = 128;
 constexpr size_t kMaxGroupBytes = size_t{ 128 } << 20;
+/// An open image keeps a decoder only if its tiles are not larger than this. The decoder has about as much again.
+constexpr size_t kMaxIdleBytes = size_t{ 1 } << 20;
 
 static void check_hip(hipError_t status, const char* action)
 {
@@ -642,6 +644,10 @@ static void decode_on_gpu(nvimgcodecCodeStream& stream, const std::vector<Target
                 }
                 // The next group and the next caller write to the same memory.
                 check_hip(hipStreamSynchronize(copy_stream), "waiting for copied tiles");
+            }
+            if (decoder->capacity * tile_size > kMaxIdleBytes)
+            {
+                decoder.reset();
             }
         }
         catch (...)

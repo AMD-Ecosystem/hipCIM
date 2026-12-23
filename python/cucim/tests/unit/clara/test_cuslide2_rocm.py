@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from .test_rocjpeg_decoding import _split_jpeg
+from .test_rocjpeg_decoding import _split_jpeg, _write_tiff
 
 cp = pytest.importorskip("cupy")
 tifffile = pytest.importorskip("tifffile")
@@ -565,3 +565,42 @@ def test_concurrent_reads(tmp_path, compression):
     )
     assert process.returncode == 0, process.stderr[-4000:]
     assert "done" in process.stdout
+
+
+_MEMORY_SCRIPT = """
+import sys
+import cupy as cp
+from cucim import CuImage
+
+def read():
+    image = CuImage(sys.argv[1])
+    image.read_region(device="cuda")
+    return image
+
+def used():
+    free, total = cp.cuda.runtime.memGetInfo()
+    return total - free
+
+read()
+before = used()
+images = [read() for _ in range(4)]
+print("MiB for each image:", (used() - before) / len(images) / 2**20)
+"""
+
+
+def test_open_images_keep_little_gpu_memory(tmp_path):
+    # The buffers for 128 tiles of this size take about 190 MiB. The limit leaves
+    # room for other processes, because the driver reports the whole GPU.
+    image = np.zeros((6144, 6144, 3), np.uint8)
+    path = _write_tiff(tmp_path / "x.tif", image, 512, "420")
+    process = subprocess.run(
+        [sys.executable, "-c", _MEMORY_SCRIPT, path],
+        env=dict(os.environ, CUCIM_PLUGINS=str(_find_plugin("cuslide2"))),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert process.returncode == 0, process.stderr[-4000:]
+    label, value = process.stdout.strip().splitlines()[-1].split(":")
+    assert label == "MiB for each image"
+    assert float(value) < 64
