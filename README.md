@@ -188,7 +188,7 @@ ROCm has no counterpart of nvImageCodec. In a [ROCm build](#amd-gpus-rocm), cusl
 - On NVIDIA GPUs, nvImageCodec can decode JPEG 2000, LZW and Deflate on the GPU. Here these are CPU-decoded, so expect the speed of the CPU. cuCIM prints a warning once for each kind of image that is decoded on the CPU for `device="cuda"`.
 - JPEG tiles that the GPU's decoder does not support are decoded on the CPU, as in the `cuslide` plugin.
 - Images can have tiles or strips and 8 or 16 bits per sample. JPEG 2000 needs three interleaved 8-bit channels. Color palettes and other compression schemes, such as PackBits, WebP and Zstandard, raise an error.
-- Each open image keeps up to about 2 MB of GPU memory for the JPEG decoder. Larger buffers, which reads of many tiles need, are freed after the read.
+- Open images keep no GPU memory for decoding. The process keeps the JPEG decoders for later reads of any image, one for each read that ran at the same time. An idle decoder has about 8 MB of GPU memory and buffers of up to 16 MB. Larger buffers, which reads of many tiles need, are freed after the read.
 - `CUCIM_MAX_DECODER_THREADS` limits the CPU threads that decode the tiles of one region, or of one group of up to 64 patches of a batch. Several groups can be decoded at the same time, each with its own threads. The default is a quarter of the hardware threads, but at most 8. Some tiles are always decoded one after another: those of a single region when a cache is enabled, and JPEG tiles that the GPU's decoder does not support.
 
 ### Test Scripts

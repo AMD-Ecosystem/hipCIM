@@ -592,34 +592,109 @@ def test_concurrent_reads(tmp_path, compression):
     assert "done" in process.stdout
 
 
+_SHARED_DECODER_SCRIPT = """
+import sys
+from concurrent.futures import ThreadPoolExecutor
+import cupy as cp
+import numpy as np
+from cucim import CuImage
+
+images = [CuImage(path) for path in sys.argv[1:]]
+reads = [
+    (image, (x, y), size)
+    for size in (40, 280, 90)
+    for x, y in ((0, 0), (20, 10), (130, 5))
+    for image in images
+]
+
+def read(arguments, device="cuda"):
+    image, location, size = arguments
+    region = image.read_region(location, (size, size), device=device)
+    if device == "cpu":
+        return np.asarray(region)
+    return cp.asnumpy(cp.asarray(region))
+
+expected = [read(arguments) for arguments in reads]
+for i, region in enumerate(expected):
+    difference = np.abs(region.astype(int) - read(reads[i], "cpu"))
+    assert difference.max() <= 12, (i, difference.max())
+with ThreadPoolExecutor(8) as pool:
+    results = list(pool.map(read, reads * 5))
+for i, region in enumerate(results):
+    assert (region == expected[i % len(reads)]).all(), i
+print("done")
+"""
+
+
+def test_different_images_share_decoders(tmp_path):
+    # Tile sizes, color spaces and tables differ between consecutive reads.
+    image = _make_image()
+    paths = [str(tmp_path / f"{i}.tif") for i in range(5)]
+    _jpeg(image, paths[0], "420")
+    _jpeg(image, paths[1], "rgb")
+    _jpeg(image, paths[2], "444", shared_tables=True)
+    _write_tiff(
+        paths[3], np.pad(image, ((0, 212), (0, 92), (0, 0))), 256, "420"
+    )
+    _write_tiff(paths[4], np.pad(image, ((0, 20), (0, 28), (0, 0))), 64, "444")
+    process = subprocess.run(
+        [sys.executable, "-c", _SHARED_DECODER_SCRIPT, *paths],
+        env=dict(os.environ, CUCIM_PLUGINS=str(_find_plugin("cuslide2"))),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert process.returncode == 0, process.stderr[-4000:]
+    assert "done" in process.stdout
+
+
 _MEMORY_SCRIPT = """
 import sys
+from pathlib import Path
 import cupy as cp
 from cucim import CuImage
 
+path, count, size = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+
 def read():
-    image = CuImage(sys.argv[1])
-    image.read_region(device="cuda")
+    image = CuImage(path)
+    for level in range(image.resolutions["level_count"]):
+        if size:
+            image.read_region((0, 0), (size, size), level, device="cuda")
+        else:
+            image.read_region(level=level, device="cuda")
     return image
 
 def used():
+    # The kernel driver reports the memory of this process for each of its
+    # clients. HIP reports the whole GPU, also what other processes use.
+    clients = {}
+    for path in Path("/proc/self/fdinfo").iterdir():
+        try:
+            lines = path.read_text().splitlines()
+        except OSError:
+            continue
+        info = dict(line.split(":", 1) for line in lines if ":" in line)
+        if "drm-memory-vram" in info:
+            client = info["drm-pdev"], info["drm-client-id"]
+            clients[client] = int(info["drm-memory-vram"].split()[0]) * 1024
+    if clients:
+        return sum(clients.values())
     free, total = cp.cuda.runtime.memGetInfo()
     return total - free
 
 read()
 before = used()
-images = [read() for _ in range(4)]
-print("MiB for each image:", (used() - before) / len(images) / 2**20)
+images = [read() for _ in range(count)]
+assert len(images[0].resolutions["level_dimensions"]) == int(sys.argv[4])
+print("MiB for all images:", (used() - before) / 2**20)
 """
 
 
-def test_open_images_keep_little_gpu_memory(tmp_path):
-    # The buffers for 128 tiles of this size take about 190 MiB. The limit leaves
-    # room for other processes, because the driver reports the whole GPU.
-    image = np.zeros((6144, 6144, 3), np.uint8)
-    path = _write_tiff(tmp_path / "x.tif", image, 512, "420")
+def _read_images_and_measure_memory(path, count, size, levels):
+    arguments = [str(path), str(count), str(size), str(levels)]
     process = subprocess.run(
-        [sys.executable, "-c", _MEMORY_SCRIPT, path],
+        [sys.executable, "-c", _MEMORY_SCRIPT, *arguments],
         env=dict(os.environ, CUCIM_PLUGINS=str(_find_plugin("cuslide2"))),
         capture_output=True,
         text=True,
@@ -627,5 +702,27 @@ def test_open_images_keep_little_gpu_memory(tmp_path):
     )
     assert process.returncode == 0, process.stderr[-4000:]
     label, value = process.stdout.strip().splitlines()[-1].split(":")
-    assert label == "MiB for each image"
-    assert float(value) < 64
+    assert label == "MiB for all images"
+    return float(value)
+
+
+# The limits leave room for other processes, in case only the memory of the whole
+# GPU is known.
+
+
+def test_open_images_keep_little_gpu_memory(tmp_path):
+    # The buffers for 128 tiles of this size take about 190 MiB.
+    image = np.zeros((6144, 6144, 3), np.uint8)
+    path = _write_tiff(tmp_path / "x.tif", image, 512, "420")
+    assert _read_images_and_measure_memory(path, 4, 0, 1) < 256
+
+
+def test_open_images_keep_no_decoders(tmp_path):
+    # A decoder for each level of each image would take about 1 GiB.
+    path = tmp_path / "x.tif"
+    options = {"tile": (256, 256), "compression": "jpeg", "photometric": "rgb"}
+    with tifffile.TiffWriter(path) as tif:
+        for level in range(4):
+            image = np.zeros((2048 >> level, 2048 >> level, 3), np.uint8)
+            tif.write(image, subfiletype=int(level > 0), **options)
+    assert _read_images_and_measure_memory(path, 32, 256, 4) < 256

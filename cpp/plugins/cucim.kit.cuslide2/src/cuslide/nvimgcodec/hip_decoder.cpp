@@ -16,7 +16,9 @@
 #include <exception>
 #include <format>
 #include <future>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -53,8 +55,8 @@ constexpr uint16_t kPhotometricYCbCr = 6;
 
 constexpr uint32_t kMaxTilesPerGroup = 128;
 constexpr size_t kMaxGroupBytes = size_t{ 128 } << 20;
-/// An open image keeps a decoder only if its tiles are not larger than this. The decoder has about as much again.
-constexpr size_t kMaxIdleBytes = size_t{ 1 } << 20;
+/// An idle decoder keeps its GPU buffers only if they are not larger than this in total.
+constexpr size_t kMaxIdleBytes = size_t{ 16 } << 20;
 
 static void check_hip(hipError_t status, const char* action)
 {
@@ -64,19 +66,69 @@ static void check_hip(hipError_t status, const char* action)
     }
 }
 
+/// A rocJPEG decoder and the GPU memory for decoded tiles.
 struct GpuTileDecoder
 {
     std::unique_ptr<cuslide::jpeg::RocJpegDecoder> jpeg;
-    uint8_t* tiles = nullptr; ///< Room for `capacity` decoded tiles.
-    uint32_t capacity = 0;
+    uint8_t* tiles = nullptr;
+    size_t tiles_size = 0;
 
     ~GpuTileDecoder()
+    {
+        free_tiles();
+    }
+
+    void free_tiles()
     {
         if (tiles)
         {
             (void)hipFree(tiles);
+            tiles = nullptr;
+            tiles_size = 0;
         }
     }
+};
+
+/// Keeps decoders between reads, for all images, because creating and destroying their HIP streams is slow.
+class GpuTileDecoderPool
+{
+public:
+    static GpuTileDecoderPool& instance()
+    {
+        // Not destroyed, because the HIP runtime may be gone when static objects are.
+        static auto* pool = new GpuTileDecoderPool();
+        return *pool;
+    }
+
+    /// Returns null if no decoder is idle.
+    std::unique_ptr<GpuTileDecoder> acquire(int device)
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<std::unique_ptr<GpuTileDecoder>>& decoders = idle_[device];
+        if (decoders.empty())
+        {
+            return nullptr;
+        }
+        std::unique_ptr<GpuTileDecoder> decoder = std::move(decoders.back());
+        decoders.pop_back();
+        return decoder;
+    }
+
+    /// Takes back a decoder that has no work left.
+    void release(int device, std::unique_ptr<GpuTileDecoder> decoder)
+    {
+        if (decoder->tiles_size + decoder->jpeg->buffer_size() > kMaxIdleBytes)
+        {
+            decoder->free_tiles();
+            decoder->jpeg->free_buffer();
+        }
+        const std::lock_guard<std::mutex> lock(mutex_);
+        idle_[device].push_back(std::move(decoder));
+    }
+
+private:
+    std::mutex mutex_;
+    std::map<int, std::vector<std::unique_ptr<GpuTileDecoder>>> idle_; ///< By HIP device.
 };
 
 /// A region of the image and the memory it is decoded into.
@@ -598,19 +650,27 @@ static void decode_on_gpu(nvimgcodecCodeStream& stream, const std::vector<Target
         int device = 0;
         check_hip(hipGetDevice(&device), "getting the current device");
         const std::lock_guard<std::mutex> lock(stream.gpu_mutex);
-        std::unique_ptr<GpuTileDecoder>& decoder = stream.gpu_decoders[device];
+        std::unique_ptr<GpuTileDecoder> decoder = GpuTileDecoderPool::instance().acquire(device);
         try
         {
-            if (!decoder || decoder->capacity < group_size)
+            if (decoder)
             {
-                decoder.reset();
+                decoder->jpeg->reset(stream.fd, stream.jpeg_tables.data(), stream.jpeg_tables.size(),
+                                     stream.tile_width, stream.tile_height, get_jpeg_color_space(stream), group_size);
+            }
+            else
+            {
                 decoder = std::make_unique<GpuTileDecoder>();
                 decoder->jpeg = std::make_unique<cuslide::jpeg::RocJpegDecoder>(
                     stream.fd, device, stream.jpeg_tables.data(), stream.jpeg_tables.size(), stream.tile_width,
                     stream.tile_height, get_jpeg_color_space(stream), group_size);
+            }
+            if (decoder->tiles_size < group_size * tile_size)
+            {
+                decoder->free_tiles();
                 check_hip(hipMalloc(reinterpret_cast<void**>(&decoder->tiles), group_size * tile_size),
                           "allocating memory for decoded tiles");
-                decoder->capacity = group_size;
+                decoder->tiles_size = group_size * tile_size;
             }
 
             for (size_t start = 0; start < tiles.size(); start += group_size)
@@ -645,10 +705,7 @@ static void decode_on_gpu(nvimgcodecCodeStream& stream, const std::vector<Target
                 // The next group and the next caller write to the same memory.
                 check_hip(hipStreamSynchronize(copy_stream), "waiting for copied tiles");
             }
-            if (decoder->capacity * tile_size > kMaxIdleBytes)
-            {
-                decoder.reset();
-            }
+            GpuTileDecoderPool::instance().release(device, std::move(decoder));
         }
         catch (...)
         {

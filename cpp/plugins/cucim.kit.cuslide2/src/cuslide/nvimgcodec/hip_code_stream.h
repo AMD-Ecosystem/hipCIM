@@ -4,21 +4,11 @@
 #pragma once
 
 #include <cstdint>
-#include <map>
-#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include <nvimgcodec.h>
-
-namespace cuslide2::nvimgcodec
-{
-
-/// The rocJPEG decoder of one TIFF directory on one GPU, and the GPU memory it decodes into.
-struct GpuTileDecoder;
-
-} // namespace cuslide2::nvimgcodec
 
 /// Where the pixels of one TIFF directory are and how they are stored. A strip is a tile as wide as the image.
 struct nvimgcodecCodeStream
@@ -48,6 +38,5 @@ struct nvimgcodecCodeStream
     std::vector<uint64_t> offsets;
     std::vector<uint64_t> byte_counts;
 
-    std::mutex gpu_mutex;
-    std::map<int, std::unique_ptr<cuslide2::nvimgcodec::GpuTileDecoder>> gpu_decoders; ///< By HIP device.
+    std::mutex gpu_mutex; ///< GPU reads of one directory take turns, so that they do not each need buffers.
 };

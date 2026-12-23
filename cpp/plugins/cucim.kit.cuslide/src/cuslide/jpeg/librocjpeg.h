@@ -59,6 +59,25 @@ public:
     RocJpegDecoder(const RocJpegDecoder&) = delete;
     RocJpegDecoder& operator=(const RocJpegDecoder&) = delete;
 
+    /// Switches to another TIFF directory. The arguments are those of the constructor. The HIP stream and the rocJPEG
+    /// handle stay, and so does the GPU buffer if it is large enough.
+    void reset(int fd,
+               const uint8_t* jpegtable_data,
+               uint32_t jpegtable_size,
+               uint32_t tile_width,
+               uint32_t tile_height,
+               int jpeg_color_space,
+               uint32_t max_batch_size);
+
+    /// Frees the GPU buffer. The next decode() allocates it again.
+    void free_buffer();
+
+    /// Returns the size of the GPU buffer in bytes.
+    size_t buffer_size() const
+    {
+        return staging_size_;
+    }
+
     /// Decodes `tiles`. The outputs are ready when the function returns.
     void decode(const std::vector<Tile>& tiles);
 
@@ -87,8 +106,7 @@ private:
     // rocJPEG writes whole blocks, so it decodes into padded buffers and not directly into the outputs.
     std::vector<RocJpegStreamHandle> jpeg_streams_;
     uint8_t* staging_ = nullptr;
-    uint32_t staging_pitch_ = 0;
-    size_t staging_plane_size_ = 0;
+    size_t staging_size_ = 0;
 };
 
 } // namespace cuslide::jpeg

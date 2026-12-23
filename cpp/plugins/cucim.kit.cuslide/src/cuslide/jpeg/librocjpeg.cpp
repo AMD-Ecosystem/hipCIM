@@ -198,14 +198,9 @@ RocJpegDecoder::RocJpegDecoder(int fd,
                                uint32_t tile_height,
                                int jpeg_color_space,
                                uint32_t max_batch_size)
-    : fd_(fd),
-      device_id_(device_id),
-      jpegtable_(jpegtable_data, jpegtable_data + jpegtable_size),
-      tile_width_(tile_width),
-      tile_height_(tile_height),
-      jpeg_color_space_(jpeg_color_space),
-      tiles_per_submission_(std::clamp(max_batch_size, 1u, kMaxTilesPerSubmission))
+    : device_id_(device_id)
 {
+    reset(fd, jpegtable_data, jpegtable_size, tile_width, tile_height, jpeg_color_space, max_batch_size);
     if (device_id_ < 0)
     {
         check_hip(hipGetDevice(&device_id_), "getting the current device");
@@ -233,7 +228,23 @@ RocJpegDecoder::~RocJpegDecoder()
     release();
 }
 
-void RocJpegDecoder::release()
+void RocJpegDecoder::reset(int fd,
+                           const uint8_t* jpegtable_data,
+                           uint32_t jpegtable_size,
+                           uint32_t tile_width,
+                           uint32_t tile_height,
+                           int jpeg_color_space,
+                           uint32_t max_batch_size)
+{
+    fd_ = fd;
+    jpegtable_.assign(jpegtable_data, jpegtable_data + jpegtable_size);
+    tile_width_ = tile_width;
+    tile_height_ = tile_height;
+    jpeg_color_space_ = jpeg_color_space;
+    tiles_per_submission_ = std::clamp(max_batch_size, 1u, kMaxTilesPerSubmission);
+}
+
+void RocJpegDecoder::free_buffer()
 {
     for (RocJpegStreamHandle jpeg_stream : jpeg_streams_)
     {
@@ -244,7 +255,13 @@ void RocJpegDecoder::release()
     {
         (void)hipFree(staging_);
         staging_ = nullptr;
+        staging_size_ = 0;
     }
+}
+
+void RocJpegDecoder::release()
+{
+    free_buffer();
     if (stream_)
     {
         (void)hipStreamDestroy(stream_);
@@ -396,18 +413,21 @@ void RocJpegDecoder::decode_on_gpu(const std::vector<const Tile*>& tiles, const 
     const bool is_rgb = jpeg_color_space_ == kColorSpaceRGB;
     const uint32_t row_size = tile_width_ * kNumComponents;
 
-    if (!staging_)
+    // The earlier copies out of the staging buffer must finish before it is freed or written again.
+    check_hip(hipStreamSynchronize(stream_), "waiting for decoded tiles");
+
+    // One interleaved image, or three planes of the same total size
+    const uint32_t padded_width = align_up(tile_width_, 64);
+    const uint32_t staging_pitch = is_rgb ? padded_width : padded_width * kNumComponents;
+    const size_t staging_plane_size = static_cast<size_t>(staging_pitch) * align_up(tile_height_, 16);
+    const size_t image_size = is_rgb ? staging_plane_size * kNumComponents : staging_plane_size;
+    const size_t staging_size = image_size * tiles_per_submission_;
+    if (staging_size_ < staging_size)
     {
-        const uint32_t padded_width = align_up(tile_width_, 64);
-        const uint32_t padded_height = align_up(tile_height_, 16);
-        // One interleaved image, or three planes of the same total size
-        staging_pitch_ = is_rgb ? padded_width : padded_width * kNumComponents;
-        staging_plane_size_ = static_cast<size_t>(staging_pitch_) * padded_height;
-        const size_t image_size = static_cast<size_t>(padded_width) * padded_height * kNumComponents;
-        check_hip(hipMalloc(reinterpret_cast<void**>(&staging_), image_size * tiles_per_submission_),
-                  "allocating the decoder output");
+        free_buffer();
+        check_hip(hipMalloc(reinterpret_cast<void**>(&staging_), staging_size), "allocating the decoder output");
+        staging_size_ = staging_size;
     }
-    const size_t image_size = is_rgb ? staging_plane_size_ * kNumComponents : staging_plane_size_;
 
     while (jpeg_streams_.size() < tiles.size())
     {
@@ -415,9 +435,6 @@ void RocJpegDecoder::decode_on_gpu(const std::vector<const Tile*>& tiles, const 
         check_rocjpeg(rocJpegStreamCreate(&jpeg_stream), "creating a stream handle");
         jpeg_streams_.push_back(jpeg_stream);
     }
-
-    // The earlier copies out of the staging buffer must finish before it is written again.
-    check_hip(hipStreamSynchronize(stream_), "waiting for decoded tiles");
 
     std::vector<RocJpegImage> images(tiles.size());
     for (size_t i = 0; i < tiles.size(); ++i)
@@ -427,8 +444,8 @@ void RocJpegDecoder::decode_on_gpu(const std::vector<const Tile*>& tiles, const 
         uint8_t* image = staging_ + i * image_size;
         for (uint32_t channel = 0; channel < (is_rgb ? kNumComponents : 1); ++channel)
         {
-            images[i].channel[channel] = image + channel * staging_plane_size_;
-            images[i].pitch[channel] = staging_pitch_;
+            images[i].channel[channel] = image + channel * staging_plane_size;
+            images[i].pitch[channel] = staging_pitch;
         }
     }
 
@@ -451,13 +468,13 @@ void RocJpegDecoder::decode_on_gpu(const std::vector<const Tile*>& tiles, const 
         const uint8_t* image = images[i].channel[0];
         if (is_rgb)
         {
-            check_hip(interleave_planes(image, staging_plane_size_, staging_pitch_, tiles[i]->output, tile_width_,
+            check_hip(interleave_planes(image, staging_plane_size, staging_pitch, tiles[i]->output, tile_width_,
                                         tile_height_, stream_),
                       "interleaving a tile");
         }
         else
         {
-            check_hip(hipMemcpy2DAsync(tiles[i]->output, row_size, image, staging_pitch_, row_size, tile_height_,
+            check_hip(hipMemcpy2DAsync(tiles[i]->output, row_size, image, staging_pitch, row_size, tile_height_,
                                        hipMemcpyDeviceToDevice, stream_),
                       "copying a tile");
         }
