@@ -33,7 +33,8 @@ RocJpegProcessor::RocJpegProcessor(CuCIMFileHandle* file_handle,
                jpegtable_size,
                ifd->tile_width(),
                ifd->tile_height(),
-               jpeg_color_space)
+               jpeg_color_space,
+               gpu_batch_size_)
 {
     cucim::cache::ImageCacheConfig cache_config{};
     cache_config.type = cucim::cache::CacheType::kPerProcess;

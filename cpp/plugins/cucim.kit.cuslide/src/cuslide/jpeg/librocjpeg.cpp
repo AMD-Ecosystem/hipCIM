@@ -26,7 +26,7 @@ namespace cuslide::jpeg
 
 constexpr int kColorSpaceRGB = 2; // JCS_RGB of libjpeg
 constexpr uint32_t kNumComponents = 3;
-constexpr size_t kMaxTilesPerSubmission = 128;
+constexpr uint32_t kMaxTilesPerSubmission = 128;
 
 static void check_hip(hipError_t status, const char* action)
 {
@@ -149,13 +149,15 @@ RocJpegDecoder::RocJpegDecoder(int fd,
                                uint32_t jpegtable_size,
                                uint32_t tile_width,
                                uint32_t tile_height,
-                               int jpeg_color_space)
+                               int jpeg_color_space,
+                               uint32_t max_batch_size)
     : fd_(fd),
       device_id_(device_id),
       jpegtable_(jpegtable_data, jpegtable_data + jpegtable_size),
       tile_width_(tile_width),
       tile_height_(tile_height),
-      jpeg_color_space_(jpeg_color_space)
+      jpeg_color_space_(jpeg_color_space),
+      tiles_per_submission_(std::clamp(max_batch_size, 1u, kMaxTilesPerSubmission))
 {
     if (device_id_ < 0)
     {
@@ -328,7 +330,7 @@ void RocJpegDecoder::decode(const std::vector<Tile>& tiles)
 
         gpu_tiles.push_back(&tile);
         streams.push_back(std::move(stream));
-        if (gpu_tiles.size() == kMaxTilesPerSubmission)
+        if (gpu_tiles.size() == tiles_per_submission_)
         {
             decode_on_gpu(gpu_tiles, streams);
             gpu_tiles.clear();
@@ -355,7 +357,7 @@ void RocJpegDecoder::decode_on_gpu(const std::vector<const Tile*>& tiles, const 
         staging_pitch_ = is_rgb ? padded_width : padded_width * kNumComponents;
         staging_plane_size_ = static_cast<size_t>(staging_pitch_) * padded_height;
         const size_t image_size = static_cast<size_t>(padded_width) * padded_height * kNumComponents;
-        check_hip(hipMalloc(reinterpret_cast<void**>(&staging_), image_size * kMaxTilesPerSubmission),
+        check_hip(hipMalloc(reinterpret_cast<void**>(&staging_), image_size * tiles_per_submission_),
                   "allocating the decoder output");
     }
     const size_t image_size = is_rgb ? staging_plane_size_ * kNumComponents : staging_plane_size_;

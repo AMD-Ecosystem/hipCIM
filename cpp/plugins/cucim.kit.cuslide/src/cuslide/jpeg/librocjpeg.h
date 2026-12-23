@@ -45,6 +45,7 @@ public:
     /**
      * @param device_id        HIP device, or a negative number for the current device.
      * @param jpeg_color_space Color space of the tiles as in decode_libjpeg(): 2 (RGB), 3 (YCbCr) or 0 (unknown).
+     * @param max_batch_size   Tiles to decode at once at most; it sizes the GPU buffer. decode() splits longer lists.
      */
     RocJpegDecoder(int fd,
                    int device_id,
@@ -52,7 +53,8 @@ public:
                    uint32_t jpegtable_size,
                    uint32_t tile_width,
                    uint32_t tile_height,
-                   int jpeg_color_space);
+                   int jpeg_color_space,
+                   uint32_t max_batch_size);
     ~RocJpegDecoder();
     RocJpegDecoder(const RocJpegDecoder&) = delete;
     RocJpegDecoder& operator=(const RocJpegDecoder&) = delete;
@@ -76,6 +78,7 @@ private:
     uint32_t tile_width_ = 0;
     uint32_t tile_height_ = 0;
     int jpeg_color_space_ = 0;
+    uint32_t tiles_per_submission_ = 1;
 
     RocJpegHandle handle_ = nullptr; ///< Null if the GPU has no JPEG decoder.
     RocJpegDecodeCaps caps_{};

@@ -3,6 +3,8 @@
 #
 """Tests for JPEG tiles that cuslide decodes with rocJPEG (HIP builds)."""
 
+import threading
+
 import numpy as np
 import pytest
 
@@ -157,3 +159,30 @@ def test_small_tiles_are_decoded_on_cpu(tmp_path):
     path = _write_tiff(tmp_path / "x.tif", _make_image(480), 48, "420")
     for expected, actual in zip(*_read_both(path), strict=True):
         np.testing.assert_array_equal(actual, expected)
+
+
+def test_gpu_memory_follows_batch_size(tmp_path):
+    # One patch overlaps up to four tiles of 48 MiB each. The limit is far from
+    # the 6 GiB that a buffer for 128 tiles would take.
+    path = _write_tiff(tmp_path / "x.tif", _make_image(4096), 4096, "420")
+    done = threading.Event()
+
+    def free_memory():
+        return cp.cuda.runtime.memGetInfo()[0]
+
+    with open_image_cucim(path) as img:
+        initial = lowest = free_memory()
+
+        def poll():
+            nonlocal lowest
+            while not done.is_set():
+                lowest = min(lowest, free_memory())
+
+        thread = threading.Thread(target=poll)
+        thread.start()
+        try:
+            img.read_region((0, 0), (256, 256), device="cuda", num_workers=2)
+        finally:
+            done.set()
+            thread.join()
+    assert initial - lowest < 1024 * 2**20
