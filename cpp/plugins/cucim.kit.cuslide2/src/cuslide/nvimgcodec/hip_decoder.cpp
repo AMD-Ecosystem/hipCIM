@@ -416,9 +416,14 @@ static void decode_tile_on_cpu(const nvimgcodecCodeStream& stream, uint32_t inde
             is_ycbcr ? cuslide::jpeg2k::ColorSpace::kSYCC : cuslide::jpeg2k::ColorSpace::kRGB);
         return;
     }
-    case kCompressionLzw:
-        is_decoded = cuslide::lzw::decode_lzw(-1, data.data(), 0, data.size(), &output, stored_size, cpu);
+    case kCompressionLzw: {
+        // decode_lzw() does not stop at the end of the data. A code of only ones has no string, except as the last
+        // entry of a full table, so these bytes end the decoding with an error if the tile is not complete.
+        const size_t size = data.size();
+        data.resize(size + 8, 0xFF);
+        is_decoded = cuslide::lzw::decode_lzw(-1, data.data(), 0, size, &output, stored_size, cpu);
         break;
+    }
     case kCompressionAdobeDeflate:
     case kCompressionDeflate:
         // Some writers fill up the last strip, so allow the full size.

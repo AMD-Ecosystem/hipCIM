@@ -413,6 +413,16 @@ def _replace_first_tile(path, stream):
     _overwrite_first_tile(path, offset=offset, count=len(stream))
 
 
+def _encode_lzw(data):
+    """Encode without strings: 9-bit codes, and a clear code before each 128."""
+    codes = []
+    for start in range(0, len(data), 128):
+        codes += [256, *data[start : start + 128]]
+    bits = "".join(f"{code:09b}" for code in [*codes, 257])
+    bits += "0" * (-len(bits) % 8)
+    return int(bits, 2).to_bytes(len(bits) // 8, "big")
+
+
 def _encode_jpeg2000(pixels, **kwargs):
     return imagecodecs.jpeg2k_encode(
         pixels, level=0, mct=False, codecformat="J2K", **kwargs
@@ -432,6 +442,7 @@ def _encode_jpeg2000(pixels, **kwargs):
         ("jpeg2000_subsampled", "JPEG 2000 tile 0"),
         ("jpeg2000_12_bit", "JPEG 2000 tile 0"),
         ("lzw_corrupt", "Failed to decode TIFF tile 0"),
+        ("lzw_short", "Failed to decode TIFF tile 0"),
         ("lzw_huge_tile", "Tile size exceeds maximum allowed"),
         ("huge_strip", "Raster size exceeds maximum allowed"),
     ],
@@ -458,6 +469,10 @@ def test_bad_files_raise(tmp_path, case, message):
         _overwrite_first_tile(path, count=100)
     elif case == "lzw_corrupt":
         _overwrite_first_tile(path, count=40)
+    elif case == "lzw_short":
+        # Without the last 64 bytes and the end code. The bytes behind the data
+        # must not complete the tile, and zeros would: they are valid codes.
+        _replace_first_tile(path, _encode_lzw(bytes(TILE * TILE * 3))[:-74])
     elif case.endswith(("huge_tile", "huge_strip")):
         # 6 GB for a tile, 19 GB for a strip
         tag, value = ("TileWidth", 16_000_000)
@@ -484,7 +499,12 @@ def test_bad_files_raise(tmp_path, case, message):
 
     process = subprocess.run(
         [sys.executable, "-c", _ERROR_SCRIPT, str(path)],
-        env=dict(os.environ, CUCIM_PLUGINS=str(_find_plugin("cuslide2"))),
+        env=dict(
+            os.environ,
+            CUCIM_PLUGINS=str(_find_plugin("cuslide2")),
+            # glibc then maps new pages for the data of a tile, so zeros follow.
+            MALLOC_MMAP_THRESHOLD_="32768",
+        ),
         capture_output=True,
         text=True,
         timeout=60,
