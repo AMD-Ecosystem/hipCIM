@@ -4,9 +4,13 @@
 
 #include "librocjpeg.h"
 
+#include <drm/amdgpu_drm.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <format>
 #include <mutex>
 #include <set>
@@ -60,6 +64,42 @@ static void warn_cpu_decoding(const std::string& reason)
     }
 }
 
+/// Returns true if the kernel driver reports that the GPU has no JPEG decoder, and false if it has one or if the driver
+/// cannot be asked.
+static bool lacks_jpeg_decoder(int device_id)
+{
+    char pci_bus_id[32]{};
+    if (hipDeviceGetPCIBusId(pci_bus_id, sizeof(pci_bus_id), device_id) != hipSuccess)
+    {
+        return false;
+    }
+    std::error_code error;
+    for (const auto& entry :
+         std::filesystem::directory_iterator(std::format("/sys/bus/pci/devices/{}/drm", pci_bus_id), error))
+    {
+        const std::string name = entry.path().filename();
+        if (!name.starts_with("renderD"))
+        {
+            continue;
+        }
+        const int fd = open(("/dev/dri/" + name).c_str(), O_RDWR | O_CLOEXEC);
+        if (fd < 0)
+        {
+            return false;
+        }
+        drm_amdgpu_info_hw_ip decoder{};
+        drm_amdgpu_info request{};
+        request.return_pointer = reinterpret_cast<uintptr_t>(&decoder);
+        request.return_size = sizeof(decoder);
+        request.query = AMDGPU_INFO_HW_IP_INFO;
+        request.query_hw_ip.type = AMDGPU_HW_IP_VCN_JPEG;
+        const int status = ioctl(fd, DRM_IOCTL_AMDGPU_INFO, &request);
+        close(fd);
+        return status == 0 && decoder.available_rings == 0;
+    }
+    return false;
+}
+
 /// rocJpegCreate() is slow, so handles are kept for later decoders on the same device.
 class RocJpegHandlePool
 {
@@ -87,17 +127,18 @@ public:
                 return handle;
             }
         }
-        RocJpegHandle handle = nullptr;
-        // A failed call can still return a handle. It is not destroyed, because rocJpegDestroy() before ROCm 10.4 then
-        // uses an uninitialized VA-API context and can crash.
-        const RocJpegStatus status = rocJpegCreate(ROCJPEG_BACKEND_HARDWARE, device_id, &handle);
-        if (status == ROCJPEG_STATUS_HW_JPEG_DECODER_NOT_SUPPORTED)
+        // Without a decoder, rocJpegCreate() returns the same status as for other failures, so it is not asked.
+        if (lacks_jpeg_decoder(device_id))
         {
-            // Ask only once, since each failed call leaks a handle.
             const std::lock_guard<std::mutex> lock(mutex_);
             unsupported_.insert(device_id);
             return nullptr;
         }
+        RocJpegHandle handle = nullptr;
+        // A failed call can still return a handle. It is not destroyed, because rocJpegDestroy() before ROCm 10.4 then
+        // uses an uninitialized VA-API context and can crash. Each failed call therefore leaks a descriptor of
+        // /dev/dri/renderD* and about 4 MB of host memory.
+        const RocJpegStatus status = rocJpegCreate(ROCJPEG_BACKEND_HARDWARE, device_id, &handle);
         if (status != ROCJPEG_STATUS_SUCCESS)
         {
             throw std::runtime_error(std::format(
