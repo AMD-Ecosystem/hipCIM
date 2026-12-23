@@ -235,7 +235,9 @@ _ndimage_CAST_FUNCTION = """
 #ifdef __HIP__
 // CUDA saturates a floating-point value that is out of range for a 64-bit
 // integer. AMD GPUs convert the two 32-bit halves separately, so 2^63 becomes
-// 0x7fffffff00000000 instead of the largest int64.
+// 0x7fffffff00000000 and -1e30f becomes 2^32. convert() saturates at both ends
+// of int64 and at the upper end of uint64; cast() keeps negative values away
+// from the unsigned conversion. NaN becomes 0.
 template <class B, class A>
 struct is_float_to_int64 {
     static constexpr bool value = std::is_floating_point<A>::value
@@ -254,7 +256,10 @@ typename std::enable_if<is_float_to_int64<B, A>::value, B>::type
 convert(A a) {
     constexpr bool is_signed = std::is_signed<B>::value;
     const double limit = is_signed ? 0x1p63 : 0x1p64;
-    return static_cast<double>(a) >= limit ? (B)(~0ull >> is_signed) : (B)a;
+    const double value = static_cast<double>(a);
+    if (value >= limit) { return (B)(~0ull >> is_signed); }
+    if (is_signed && value < -limit) { return (B)(1ull << 63); }
+    return (B)a;
 }
 #else
 template <class B, class A>

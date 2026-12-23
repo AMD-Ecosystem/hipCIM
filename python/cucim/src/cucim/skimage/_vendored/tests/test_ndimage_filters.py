@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy import ndimage as scipy_ndi
 
-from cucim.skimage._vendored import _ndimage_filters as filters
+from cucim.skimage._vendored import _ndimage_filters as filters, ndimage
 
 
 @pytest.mark.parametrize("shape", [(17, 19, 3), (13, 7, 5, 4)])
@@ -158,3 +158,41 @@ def test_large_gaussian_kernels_are_not_cached(monkeypatch):
 
     assert first is not second
     assert len(kernels) == 2
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize(
+    "function, kwargs",
+    [
+        ("minimum_filter", {"size": 3}),
+        ("median_filter", {"size": 3}),
+        ("uniform_filter", {"size": 3}),
+        ("grey_erosion", {"size": 3}),
+        ("correlate", {"weights": np.ones((1, 1))}),
+    ],
+)
+@pytest.mark.parametrize("value", [-1e30, -1e19, -(2.0**63), -1.5, 1.5])
+def test_int64_output_matches_scipy(function, kwargs, value, dtype):
+    image = np.full((4, 5), value, dtype=dtype)
+    expected = getattr(scipy_ndi, function)(image, output=np.int64, **kwargs)
+    actual = getattr(ndimage, function)(
+        cp.asarray(image),
+        output=cp.int64,
+        **{
+            k: cp.asarray(v) if k == "weights" else v for k, v in kwargs.items()
+        },
+    )
+    cp.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize(
+    "value", [-np.inf, -(2.0**62), 2.0**62, 2.0**63, 1e19, 1e30, np.inf]
+)
+def test_int64_output_saturates(value, dtype):
+    # SciPy's result is undefined above the range (the minimum on x86).
+    limits = np.iinfo(np.int64)
+    expected = int(min(max(value, limits.min), limits.max))
+    image = cp.full((4, 5), value, dtype=dtype)
+    actual = filters.minimum_filter(image, size=3, output=cp.int64)
+    cp.testing.assert_array_equal(actual, np.full((4, 5), expected))
