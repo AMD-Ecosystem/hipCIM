@@ -336,8 +336,8 @@ def _reference_eigvals_computation(S_elems):
     matrices = _symmetric_image(S_elems)
     # eigvalsh returns eigenvalues in increasing order. We want decreasing
     if cp.cuda.runtime.is_hip:
-        # rocSOLVER's workspace for one batch of 512 * 1024 matrices is too
-        # large, so solve in smaller batches.
+        # rocSOLVER (ROCm 10.2) fails for more than 65536 matrices in one
+        # batch, so solve in smaller batches.
         flat = matrices.reshape((-1,) + matrices.shape[-2:])
         eigs = cp.concatenate(
             [
