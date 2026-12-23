@@ -108,8 +108,10 @@ cuCIM can be built for AMD GPUs with HIP, for Linux on x86_64 with Python 3.12 o
 | JPEG 2000, LZW, Deflate, none | CPU | not supported |
 
 - `device="cuda"` selects the AMD GPU; the name is the same as on NVIDIA GPUs.
+- The table applies to tiled images with three interleaved 8-bit channels in RGB or YCbCr. Other images, such as grayscale ones, are read on the CPU as RGBA and copied to the GPU for `device="cuda"`.
 - Do not use `device="cuda"` for tiles that are not JPEG: it can end the process. Read them with `device="cpu"` and copy the result to the GPU, for example with `cupy.asarray`.
 - JPEG tiles that the GPU's decoder does not support, such as progressive JPEG or very small tiles, are decoded on the CPU and then copied to the GPU. cuCIM prints a warning with the reason.
+- With ROCm 10.2, `import cucim` sets the environment variable `LIBVA_DRIVER_NAME` to `librocm_sysdeps_gallium` if it is not set and rocJPEG needs it to find its VA-API driver. The variable applies to the whole process and the processes it starts, so other software in them that decodes video through the system's VA-API driver may not find that driver. If you set the variable yourself, cuCIM keeps your value, and with a different driver name reading JPEG tiles with `device="cuda"` raises an error.
 - rocJPEG takes its input from host memory, so JPEG tiles are not read with GPUDirect Storage. `cucim.clara.filesystem` uses hipFile, the ROCm counterpart of cuFile.
 - The `cuslide2` plugin described below needs nvImageCodec and is not available.
 
