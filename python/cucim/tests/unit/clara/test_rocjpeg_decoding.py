@@ -3,6 +3,8 @@
 #
 """Tests for JPEG tiles that cuslide decodes with rocJPEG (HIP builds)."""
 
+import subprocess
+import sys
 import threading
 
 import numpy as np
@@ -159,6 +161,87 @@ def test_small_tiles_are_decoded_on_cpu(tmp_path):
     path = _write_tiff(tmp_path / "x.tif", _make_image(480), 48, "420")
     for expected, actual in zip(*_read_both(path), strict=True):
         np.testing.assert_array_equal(actual, expected)
+
+
+# Runs in a child process, because a read that hangs cannot be interrupted.
+_READ_SCRIPT = """
+import sys
+import cupy as cp
+import numpy as np
+from cucim import CuImage
+
+path, locations, size, batch_size, num_workers = eval(sys.argv[1])
+with CuImage(path) as img:
+    whole = cp.asarray(
+        img.read_region(
+            (0, 0), tuple(img.size("XY")), device="cuda", num_workers=4
+        )
+    ).get()
+    regions = img.read_region(
+        locations, (size, size), batch_size=batch_size,
+        num_workers=num_workers, device="cuda",
+    )
+    count = 0
+    for region in regions:
+        batch = cp.asarray(region).get().reshape(-1, size, size, 3)
+        for patch in batch[: len(locations) - count]:
+            x, y = locations[count]
+            np.testing.assert_array_equal(
+                patch, whole[y : y + size, x : x + size]
+            )
+            count += 1
+    assert count == len(locations)
+    # An iterator that is dropped early must not hang either.
+    next(iter(img.read_region(
+        locations, (size, size), batch_size=batch_size,
+        num_workers=num_workers, device="cuda",
+    )))
+"""
+
+
+def _random_locations(seed, count, limit):
+    return np.random.default_rng(seed).integers(0, limit, (count, 2)).tolist()
+
+
+@pytest.mark.parametrize(
+    "locations, size, batch_size, num_workers",
+    [
+        pytest.param([(64 * i, 0) for i in range(10)], 64, 1, 1, id="row"),
+        pytest.param([(0, 0)] * 20, 64, 1, 1, id="same_patch"),
+        pytest.param([(0, 0)] * 100, 64, 4, 2, id="same_patch_batched"),
+        pytest.param(
+            [(i % 16 * 64, i // 16 * 64) for i in range(256)],
+            64,
+            3,
+            4,
+            id="grid",
+        ),
+        # Tiles come back after they were dropped from the tile cache.
+        pytest.param(
+            [(i % 2 * 768, i % 3 * 256) for i in range(200)],
+            64,
+            1,
+            2,
+            id="alternating",
+        ),
+        pytest.param(
+            _random_locations(0, 300, SIZE - 64), 64, 1, 2, id="random_small"
+        ),
+        pytest.param(
+            _random_locations(1, 100, SIZE - 600), 600, 2, 4, id="random_large"
+        ),
+    ],
+)
+def test_patches_that_share_tiles(
+    tmp_path, locations, size, batch_size, num_workers
+):
+    path = _write_tiff(tmp_path / "x.tif", _make_image(SIZE), 256, "420")
+    arguments = (path, locations, size, batch_size, num_workers)
+    subprocess.run(
+        [sys.executable, "-c", _READ_SCRIPT, repr(arguments)],
+        check=True,
+        timeout=60,
+    )
 
 
 def test_gpu_memory_follows_batch_size(tmp_path):

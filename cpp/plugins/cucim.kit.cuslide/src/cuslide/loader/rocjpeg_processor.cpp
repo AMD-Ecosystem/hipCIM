@@ -55,10 +55,18 @@ uint32_t RocJpegProcessor::request(std::deque<uint32_t>& batch_item_counts, cons
         return 0;
     }
 
+    // The loader waits for at most gpu_batch_size_ tasks before it calls this function again, and it requests more
+    // patches only after such waits. If one of these tasks needs a tile that was not decoded, decode it now.
+    const size_t num_next_tasks = std::min<size_t>(tiles_.size(), gpu_batch_size_);
+    const bool is_urgent = std::any_of(tiles_.begin(), tiles_.begin() + num_next_tasks, [this](const auto& tile) {
+        return tile.size != 0 && !cache_tile_map_.contains(tile.index);
+    });
+
     // Return if the tiles of the previous batch are still in use.
     const auto& first_tile = tiles_.front();
-    if (first_tile.location_index < fetch_after_.location_index ||
-        (first_tile.location_index == fetch_after_.location_index && first_tile.index < fetch_after_.index))
+    if (!is_urgent &&
+        (first_tile.location_index < fetch_after_.location_index ||
+         (first_tile.location_index == fetch_after_.location_index && first_tile.index < fetch_after_.index)))
     {
         return 0;
     }
@@ -80,20 +88,17 @@ uint32_t RocJpegProcessor::request(std::deque<uint32_t>& batch_item_counts, cons
         }
     }
 
-    const cucim::loader::TileInfo previous_last =
-        cache_tile_queue_.empty() ? fetch_after_ : cache_tile_map_[cache_tile_queue_.back()];
-    if (tiles_to_decode.size() < gpu_batch_size_)
+    if (tiles_to_decode.size() < gpu_batch_size_ && num_remaining_patches > 0 && !is_urgent)
     {
-        if (num_remaining_patches > 0)
-        {
-            fetch_after_ = previous_last;
-            return 0; // Wait until more patches are requested.
-        }
+        return 0; // Wait until more patches are requested.
+    }
+    if (tiles_to_decode.size() < gpu_batch_size_ && num_remaining_patches == 0)
+    {
         fetch_after_ = tiles_.back();
     }
-    else
+    else if (!cache_tile_queue_.empty())
     {
-        fetch_after_ = previous_last;
+        fetch_after_ = cache_tile_map_[cache_tile_queue_.back()];
     }
 
     for (size_t i = 0; i < num_expired; ++i)
