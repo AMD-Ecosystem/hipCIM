@@ -259,6 +259,14 @@ TIFF::~TIFF()
 {
     PROF_SCOPED_RANGE(PROF_EVENT(tiff__tiff));
     close();
+#ifdef CUCIM_ENABLE_HIP
+    // An owner other than the file handle, such as a shared_ptr in the tests, is deleting this object. The deleter of
+    // the file handle must not delete it again.
+    if (file_handle_shared_)
+    {
+        file_handle_shared_->client_data = nullptr;
+    }
+#endif
 }
 
 // NEW CONSTRUCTOR: nvImageCodec-only (no libtiff)
