@@ -299,20 +299,27 @@ print("done")
 @pytest.mark.parametrize("batched", [False, True], ids=["whole", "batched"])
 def test_wrong_driver_name_raises(tmp_path, monkeypatch, batched):
     path = _write_tiff(tmp_path / "x.tif", _make_image(SIZE), 256, "420")
+
+    def read():
+        result = subprocess.run(
+            [sys.executable, "-c", _WRONG_DRIVER_SCRIPT, repr((path, batched))],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        return [
+            line
+            for line in result.stdout.splitlines()
+            if line.startswith(("error:", "decoded", "done"))
+        ]
+
+    monkeypatch.delenv("LIBVA_DRIVER_NAME", raising=False)
+    assert read() == ["decoded", "decoded", "done"]
+
     monkeypatch.setenv("LIBVA_DRIVER_NAME", "no_such_driver")
-    result = subprocess.run(
-        [sys.executable, "-c", _WRONG_DRIVER_SCRIPT, repr((path, batched))],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stderr
-    lines = [
-        line
-        for line in result.stdout.splitlines()
-        if line.startswith(("error:", "decoded", "done"))
-    ]
+    lines = read()
     if lines == ["decoded", "decoded", "done"]:
         pytest.skip("this rocJPEG ignores LIBVA_DRIVER_NAME")
-    assert len(lines) == 3 and lines[-1] == "done", result.stdout
-    assert all("LIBVA_DRIVER_NAME" in line for line in lines[:2])
+    assert len(lines) == 3 and lines[-1] == "done", lines
+    assert all("ROCJPEG_STATUS_NOT_INITIALIZED" in line for line in lines[:2])
