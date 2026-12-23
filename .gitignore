@@ -6,6 +6,7 @@ __pycache__/
 # C extensions
 *.so
 *.so.*
+python/cucim/src/cucim/clara/rocm_version.txt
 
 # Distribution / packaging
 .Python

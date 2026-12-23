@@ -211,6 +211,15 @@ set_target_properties(cucim PROPERTIES
         OUTPUT_NAME cucim/_cucim
         )
 
+if (CUCIM_ENABLE_HIP)
+    # `./run build_local` copies this module from the build folder into the Python package
+    set_target_properties(cucim PROPERTIES BUILD_WITH_INSTALL_RPATH ON)
+
+    # The ROCm version of the build gives the wheel its name and requirements (cucim/setup.py)
+    file(STRINGS ${hip_DIR}/../../../.info/version CUCIM_ROCM_VERSION LIMIT_COUNT 1)
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/rocm_version.txt "${CUCIM_ROCM_VERSION}\n")
+endif()
+
 
 ################################################################################
 # Install

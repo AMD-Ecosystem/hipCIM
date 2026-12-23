@@ -22,6 +22,7 @@ skimage
 """
 
 import ctypes
+import os
 from pathlib import Path
 
 _is_cupy_available = False
@@ -63,6 +64,32 @@ if _is_cupy_available:
     except ImportError:
         pass
 
+def _setup_rocm():
+    """Prepare the ROCm Python packages for a cuCIM built for AMD GPUs."""
+    if not (Path(__file__).parent / "clara" / "rocm_version.txt").is_file():
+        return
+    try:
+        import rocm_sdk
+
+        # The plugins and libcucim find these by name once they are loaded.
+        rocm_sdk.preload_libraries(
+            "amdhip64", "rocjpeg", "hipfile", rtld_global=False
+        )
+        (rocjpeg,) = rocm_sdk.find_libraries("rocjpeg")
+    except (ImportError, OSError):
+        return  # not the ROCm Python packages; the loader's search path applies
+
+    # rocJPEG decodes through VA-API, which looks for radeonsi_drv_video.so.
+    # The runtime packages have that driver under another name only.
+    drivers = rocjpeg.parent / "rocm_sysdeps" / "lib"
+    name = "librocm_sysdeps_gallium"
+    if (
+        not (drivers / "radeonsi_drv_video.so").exists()
+        and (drivers / f"{name}_drv_video.so").exists()
+    ):
+        os.environ.setdefault("LIBVA_DRIVER_NAME", name)
+
+
 def _preload_bundled_libcucim():
     """Load the wheel's libcucim before any other cuCIM native modules."""
     major_version = __version__.split(".", 1)[0]
@@ -77,6 +104,8 @@ def _preload_bundled_libcucim():
     except OSError as exc:
         raise ImportError(f"Could not load {library}") from exc
 
+
+_setup_rocm()
 
 try:
     _libcucim = _preload_bundled_libcucim()

@@ -442,6 +442,7 @@ build_local() {
         rm -rf "${TOP}"/cpp/plugins/cucim.kit.cuslide2/install
         rm -rf "${TOP}"/python/build-*
         rm -rf "${TOP}"/python/install
+        rm -rf "${TOP}"/python/cucim/build
     fi
 
     if [ "$subcommand" = "all" ] || [ "$subcommand" = "libcucim" ]; then
@@ -470,7 +471,7 @@ build_local() {
     fi
 
     # Remove existing library files at python/cucim/src/cucim/clara
-    rm -f "${TOP}"/python/cucim/src/cucim/clara/*.so*
+    rm -f "${TOP}"/python/cucim/src/cucim/clara/*.so* "${TOP}"/python/cucim/src/cucim/clara/rocm_version.txt
 
     if [ "$subcommand" = "all" ] || [ "$subcommand" = "cucim" ]; then
         # We don't need to copy binary if executed by conda-build
@@ -478,9 +479,15 @@ build_local() {
             # Copy .so files from libcucim & cuslide/cumed's build folders to cuCIM's Python source folder
             # Since wheel file doesn't support symbolic link (https://github.com/pypa/wheel/issues/203),
             # we don't need to copy symbolic links. Instead copy only libcucim.so.${major_version} (without symbolic link)
-            cp "${TOP}"/build-"${build_type}"/lib*/libcucim.so."${major_version}" "${TOP}"/python/cucim/src/cucim/clara/
-            cp -P "${TOP}"/cpp/plugins/cucim.kit.cuslide/build-"${build_type}"/lib*/cucim* "${TOP}"/python/cucim/src/cucim/clara/
-            cp -P "${TOP}"/cpp/plugins/cucim.kit.cumed/build-"${build_type}"/lib*/cucim* "${TOP}"/python/cucim/src/cucim/clara/
+            local lib_folder="build-${build_type}"
+            if [ "${CUCIM_ENABLE_HIP:-OFF}" = "ON" ]; then
+                # The installed libraries look for ROCm relative to the package, not in this machine's ROCm folder
+                lib_folder="install"
+                cp "${TOP}"/python/build-"${build_type}"/rocm_version.txt "${TOP}"/python/cucim/src/cucim/clara/
+            fi
+            cp "${TOP}"/"${lib_folder}"/lib*/libcucim.so."${major_version}" "${TOP}"/python/cucim/src/cucim/clara/
+            cp -P "${TOP}"/cpp/plugins/cucim.kit.cuslide/"${lib_folder}"/lib*/cucim* "${TOP}"/python/cucim/src/cucim/clara/
+            cp -P "${TOP}"/cpp/plugins/cucim.kit.cumed/"${lib_folder}"/lib*/cucim* "${TOP}"/python/cucim/src/cucim/clara/
             # Only copy cuslide2 if it exists (infrastructure-only mode has no .so file)
             if ls "${TOP}"/cpp/plugins/cucim.kit.cuslide2/build-"${build_type}"/lib*/cucim* 1> /dev/null 2>&1; then
                 cp -P "${TOP}"/cpp/plugins/cucim.kit.cuslide2/build-"${build_type}"/lib*/cucim* "${TOP}"/python/cucim/src/cucim/clara/

@@ -234,6 +234,8 @@ if (CUCIM_ENABLE_HIP)
                 ${CUCIM_GPU_RUNTIME}
         )
         target_compile_definitions(${CUCIM_PLUGIN_NAME} PRIVATE CUCIM_ENABLE_HIP=1)
+        # The HIP compiler driver adds an RPATH to its own folders, which the installed plugin would keep
+        set_target_properties(${CUCIM_PLUGIN_NAME} PROPERTIES LINKER_LANGUAGE CXX)
         # Compress the device code, which a release build repeats for every GPU target.
         target_compile_options(${CUCIM_PLUGIN_NAME} PRIVATE $<$<COMPILE_LANGUAGE:HIP>:--offload-compress>)
 elseif (TARGET CUDA::nvjpeg_static)
